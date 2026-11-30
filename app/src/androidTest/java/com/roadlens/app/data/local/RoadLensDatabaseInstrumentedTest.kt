@@ -120,20 +120,46 @@ class RoadLensDatabaseInstrumentedTest {
 
     @Test
     fun testHazardClusterDaoOperations() = runBlocking {
-        val cluster = HazardClusterEntity(
-            clusterId = 1L,
-            centroidLat = 37.7750,
-            centroidLon = -122.4195,
-            damageClass = "Pothole",
-            firstSeenAt = 1000L,
-            lastSeenAt = 3000L,
-            eventCount = 4,
-            triageLevel = "HIGH"
-        )
+        val cluster = HazardClusterEntity(clusterId = 1L, centroidLat = 37.7750, centroidLon = -122.4195, damageClass = "Pothole", firstSeenAt = 1000L, lastSeenAt = 3000L, eventCount = 4, triageLevel = "HIGH")
         hazardClusterDao.insertCluster(cluster)
-
         val clusters = hazardClusterDao.getAllClusters().first()
         assertEquals(1, clusters.size)
         assertEquals(1L, clusters[0].clusterId)
+    }
+
+    @Test
+    fun testDetectionDaoCountsAndReviewUpdates() = runBlocking {
+        val session = ScanSessionEntity("session-303", "Vehicle C", "Route 3", 3000L, sourceMode = "CAMERA")
+        sessionDao.insertSession(session)
+
+        val pothole = DetectionEventEntity(sessionId = "session-303", capturedAt = 3100L, classId = 3, className = "Pothole", confidence = 0.95f, left = 10f, top = 10f, right = 50f, bottom = 50f, reviewStatus = "PENDING")
+        val crack = DetectionEventEntity(sessionId = "session-303", capturedAt = 3200L, classId = 1, className = "Longitudinal Crack", confidence = 0.88f, left = 20f, top = 20f, right = 60f, bottom = 60f, reviewStatus = "PENDING")
+
+        val id1 = detectionDao.insertEvent(pothole)
+        val id2 = detectionDao.insertEvent(crack)
+
+        assertEquals(2, detectionDao.getTotalHazardsCount().first())
+        assertEquals(1, detectionDao.getPotholesCount().first())
+        assertEquals(2, detectionDao.getPendingReviewCount().first())
+
+        detectionDao.updateReviewStatus(id1, "CONFIRMED", "Pothole", "Verified")
+        assertEquals(1, detectionDao.getPendingReviewCount().first())
+
+        detectionDao.updateReviewStatus(id2, "DISMISSED", null, "False positive")
+        assertEquals(0, detectionDao.getPendingReviewCount().first())
+
+        val allEvents = detectionDao.getAllEvents().first()
+        val updatedPothole = allEvents.first { it.eventId == id1 }
+        assertEquals("CONFIRMED", updatedPothole.reviewStatus)
+        assertEquals("Verified", updatedPothole.notes)
+    }
+
+    @Test
+    fun testEmptyCountsAndDaoEdgeCases() = runBlocking {
+        assertEquals(0, detectionDao.getTotalHazardsCount().first())
+        assertEquals(0, detectionDao.getPotholesCount().first())
+        assertEquals(0, detectionDao.getPendingReviewCount().first())
+        assertTrue(detectionDao.getAllEvents().first().isEmpty())
+        assertNull(sessionDao.getSessionById("non-existent"))
     }
 }
