@@ -40,7 +40,7 @@ abstract class RoadLensDatabase : RoomDatabase() {
                     context.applicationContext,
                     RoadLensDatabase::class.java,
                     "roadlens.db"
-                ).fallbackToDestructiveMigration().build()
+                ).fallbackToDestructiveMigration(dropAllTables = true).build()
                 INSTANCE = instance
                 instance
             }

@@ -35,8 +35,8 @@ fun ScanScreen(
     detector: RoadDefectDetector,
     onChooseImage: () -> Unit,
     onChooseVideo: () -> Unit,
-    onNavigateToReport: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onNavigateToReport: () -> Unit = {}
 ) {
     val brandNavy = Color(0xFF0B1F3A)
 
@@ -47,6 +47,7 @@ fun ScanScreen(
             .padding(16.dp)
     ) {
         // Operational Mode Selector: Live Fleet Scan vs. Dataset Lab
+        @Suppress("DEPRECATION")
         TabRow(
             selectedTabIndex = uiState.operationalMode.ordinal,
             containerColor = Color.White,
