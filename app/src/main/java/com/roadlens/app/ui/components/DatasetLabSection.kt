@@ -69,6 +69,7 @@ fun DatasetLabSection(
         }
 
         // Sub-Mode Tabs (Static Image vs Video Replay)
+        @Suppress("DEPRECATION")
         TabRow(
             selectedTabIndex = uiState.labSubMode.ordinal,
             containerColor = Color.White,

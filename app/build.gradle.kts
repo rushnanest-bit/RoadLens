@@ -24,6 +24,7 @@ android {
     buildTypes {
         debug {
             enableUnitTestCoverage = true
+            enableAndroidTestCoverage = true
         }
         release {
             optimization {
@@ -35,6 +36,11 @@ android {
     testOptions {
         unitTests {
             isReturnDefaultValues = true
+        }
+        packaging {
+            resources {
+                excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            }
         }
     }
     compileOptions {
@@ -62,6 +68,7 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.kotlinx.coroutines.android)
 
     // ONNX Runtime for AI inference
     implementation(libs.onnxruntime.android)
@@ -89,6 +96,7 @@ dependencies {
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.kotlinx.coroutines.test)
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
@@ -114,15 +122,9 @@ tasks.register<JacocoReport>("jacocoTestReport") {
         "**/*_Impl*.*",
         "**/*Dao_Impl*.*",
         "**/*Database_Impl*.*",
-        // Pure declarative Jetpack Compose UI layout components and screens
-        "**/ui/components/**",
-        "**/ui/screens/**",
-        "**/ui/theme/**",
-        "**/ui/navigation/**",
+        // Synthetic Compose singletons and Kotlin internal compiler artifacts
         "**/*ComposableSingletons*.*",
-        "**/MainActivity*.*",
-        // Hardware sensors and platform location wrappers
-        "**/data/location/**"
+        "**/*\$WhenMappings*.*"
     )
 
     val kotlinDebugClasses = fileTree(layout.buildDirectory.dir("intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")) {
@@ -137,7 +139,8 @@ tasks.register<JacocoReport>("jacocoTestReport") {
     executionData.setFrom(fileTree(layout.buildDirectory) {
         include(
             "outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec",
-            "jacoco/testDebugUnitTest.exec"
+            "jacoco/testDebugUnitTest.exec",
+            "outputs/code_coverage/debugAndroidTest/connected/**/*.ec"
         )
     })
 

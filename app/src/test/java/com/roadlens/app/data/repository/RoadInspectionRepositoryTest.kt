@@ -54,8 +54,8 @@ class RoadInspectionRepositoryTest {
             events.add(event.copy(eventId = id))
             return id
         }
-        override suspend fun insertEvents(eventsToInsert: List<DetectionEventEntity>) {
-            events.addAll(eventsToInsert)
+        override suspend fun insertEvents(events: List<DetectionEventEntity>) {
+            this.events.addAll(events)
         }
         override suspend fun updateEvent(event: DetectionEventEntity) {
             val idx = events.indexOfFirst { it.eventId == event.eventId }

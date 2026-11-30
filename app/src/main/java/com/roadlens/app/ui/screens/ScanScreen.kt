@@ -47,6 +47,7 @@ fun ScanScreen(
             .padding(16.dp)
     ) {
         // Operational Mode Selector: Live Fleet Scan vs. Dataset Lab
+        @Suppress("DEPRECATION")
         TabRow(
             selectedTabIndex = uiState.operationalMode.ordinal,
             containerColor = Color.White,
