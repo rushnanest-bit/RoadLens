@@ -27,6 +27,9 @@ interface DetectionEventDao {
     @Query("SELECT * FROM detection_events WHERE sessionId = :sessionId ORDER BY capturedAt ASC")
     fun getEventsForSession(sessionId: String): Flow<List<DetectionEventEntity>>
 
+    @Query("SELECT * FROM detection_events WHERE sessionId = :sessionId")
+    suspend fun getEventsForSessionOnce(sessionId: String): List<DetectionEventEntity>
+
     @Query("SELECT * FROM detection_events ORDER BY capturedAt DESC")
     fun getAllEvents(): Flow<List<DetectionEventEntity>>
 

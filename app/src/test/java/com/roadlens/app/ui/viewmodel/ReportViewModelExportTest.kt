@@ -41,6 +41,7 @@ class ReportViewModelExportTest {
         override suspend fun finishSession(sessionId: String, status: String, endedAt: Long) = Unit
         override suspend fun finishSessionWithLocation(sessionId: String, status: String, endedAt: Long, stopLocation: String?) = Unit
         override suspend fun updateSessionStatus(sessionId: String, status: String) = Unit
+        override suspend fun deleteSessionById(sessionId: String) = Unit
     }
 
     private class FakeEventDao(private val events: List<DetectionEventEntity>) : DetectionEventDao {
@@ -49,6 +50,8 @@ class ReportViewModelExportTest {
         override suspend fun updateEvent(event: DetectionEventEntity) = Unit
         override fun getEventsForSession(sessionId: String): Flow<List<DetectionEventEntity>> =
             flowOf(events.filter { it.sessionId == sessionId })
+        override suspend fun getEventsForSessionOnce(sessionId: String): List<DetectionEventEntity> =
+            events.filter { it.sessionId == sessionId }
         override fun getAllEvents(): Flow<List<DetectionEventEntity>> = flowOf(events)
         override fun getTotalHazardsCount(): Flow<Int> = flowOf(events.size)
         override fun getPotholesCount(): Flow<Int> = flowOf(events.count { it.classId == 3 })

@@ -45,5 +45,6 @@ data class DetectionEventEntity(
     val evidencePath: String? = null,
     val reviewStatus: String = "PENDING", // PENDING, CONFIRMED, DISMISSED
     val reviewerClass: String? = null,
-    val notes: String? = null
+    val notes: String? = null,
+    val originalEvidencePath: String? = null
 )

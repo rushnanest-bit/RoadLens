@@ -39,13 +39,11 @@ fun ScanScreen(
     onChooseVideo: () -> Unit,
     modifier: Modifier = Modifier,
     onNavigateToReport: () -> Unit = {},
-    scannerContent: @Composable (
+    scannerContent: (@Composable (
         detector: RoadDefectDetector,
         isScanningActive: Boolean,
         onFrameAnalyzed: (List<RoadDetection>, Long) -> Unit
-    ) -> Unit = { det, active, onFrame ->
-        CameraXLiveScannerView(detector = det, isScanningActive = active, onFrameAnalyzed = onFrame)
-    }
+    ) -> Unit)? = null
 ) {
     val brandNavy = Color(0xFF0B1F3A)
 
@@ -80,7 +78,10 @@ fun ScanScreen(
                 viewModel = viewModel,
                 detector = detector,
                 onNavigateToReport = onNavigateToReport,
-                scannerContent = scannerContent
+                scannerContent = scannerContent ?: { det, active, onFrame ->
+                    CameraXLiveScannerView(detector = det, isScanningActive = active, onFrameAnalyzed = onFrame)
+                },
+                useDefaultCameraScanner = scannerContent == null
             )
             ScanOperationalMode.DATASET_LAB -> DatasetLabSection(
                 uiState = uiState,

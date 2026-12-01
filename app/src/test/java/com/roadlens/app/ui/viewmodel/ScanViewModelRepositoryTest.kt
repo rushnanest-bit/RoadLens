@@ -46,6 +46,7 @@ class ScanViewModelRepositoryTest {
         override suspend fun finishSession(sessionId: String, status: String, endedAt: Long) = Unit
         override suspend fun finishSessionWithLocation(sessionId: String, status: String, endedAt: Long, stopLocation: String?) = Unit
         override suspend fun updateSessionStatus(sessionId: String, status: String) = Unit
+        override suspend fun deleteSessionById(sessionId: String) = Unit
     }
 
     private class SimpleEventDao(val list: List<DetectionEventEntity>) : DetectionEventDao {
@@ -53,6 +54,7 @@ class ScanViewModelRepositoryTest {
         override suspend fun insertEvents(events: List<DetectionEventEntity>) = Unit
         override suspend fun updateEvent(event: DetectionEventEntity) = Unit
         override fun getEventsForSession(sessionId: String): Flow<List<DetectionEventEntity>> = flowOf(list)
+        override suspend fun getEventsForSessionOnce(sessionId: String): List<DetectionEventEntity> = list
         override fun getAllEvents(): Flow<List<DetectionEventEntity>> = flowOf(list)
         override fun getTotalHazardsCount(): Flow<Int> = flowOf(list.size)
         override fun getPotholesCount(): Flow<Int> = flowOf(list.count { it.classId == 3 })

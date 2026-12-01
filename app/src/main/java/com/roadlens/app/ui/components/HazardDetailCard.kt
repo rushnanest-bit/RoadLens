@@ -1,6 +1,5 @@
 package com.roadlens.app.ui.components
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,18 +8,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.roadlens.app.data.local.entity.DetectionEventEntity
-import java.io.File
+import com.roadlens.app.ui.util.rememberEvidenceImage
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -57,14 +56,7 @@ fun HazardDetailCard(
         SimpleDateFormat("MMM dd, yyyy • HH:mm:ss", Locale.getDefault()).format(Date(hazard.capturedAt))
     }
 
-    val imageBitmap = remember(hazard.evidencePath) {
-        hazard.evidencePath?.let { path ->
-            runCatching {
-                val file = File(path)
-                if (file.exists()) BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() else null
-            }.getOrNull()
-        }
-    }
+    val imageBitmap by rememberEvidenceImage(hazard.evidencePath ?: hazard.originalEvidencePath, maxDimensionPx = 720)
 
     Surface(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -85,9 +77,9 @@ fun HazardDetailCard(
             )
             Spacer(Modifier.height(14.dp))
 
-            if (imageBitmap != null) {
+            imageBitmap?.let { bmp ->
                 Image(
-                    bitmap = imageBitmap,
+                    bitmap = bmp,
                     contentDescription = hazard.className,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxWidth().height(140.dp).clip(RoundedCornerShape(14.dp))

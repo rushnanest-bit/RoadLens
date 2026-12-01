@@ -1,5 +1,6 @@
 package com.roadlens.app.ui.components
 
+import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -40,7 +41,8 @@ fun CameraScanSection(
         onFrameAnalyzed: (List<RoadDetection>, Long) -> Unit
     ) -> Unit = { det, active, onFrame ->
         CameraXLiveScannerView(detector = det, isScanningActive = active, onFrameAnalyzed = onFrame)
-    }
+    },
+    useDefaultCameraScanner: Boolean = false
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -131,12 +133,20 @@ fun CameraScanSection(
             onViewReport = onNavigateToReport
         )
     } else {
-        scannerContent(
-            detector,
-            !cameraState.isPaused
-        ) { dets, time ->
-            val loc = locationTracker.currentLocation.value
-            viewModel.processCameraFrame(dets, time, loc?.latitude, loc?.longitude, loc?.accuracy)
+        if (useDefaultCameraScanner) {
+            CameraXLiveScannerView(
+                detector = detector,
+                isScanningActive = !cameraState.isPaused,
+                onFrameCaptured = { dets, time, frameBmp: Bitmap? ->
+                    val loc = locationTracker.currentLocation.value
+                    viewModel.processCameraFrame(dets, time, loc?.latitude, loc?.longitude, loc?.accuracy, frameBmp)
+                }
+            )
+        } else {
+            scannerContent(detector, !cameraState.isPaused) { dets, time ->
+                val loc = locationTracker.currentLocation.value
+                viewModel.processCameraFrame(dets, time, loc?.latitude, loc?.longitude, loc?.accuracy)
+            }
         }
 
         Spacer(Modifier.height(10.dp))
@@ -163,17 +173,13 @@ fun CameraScanSection(
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.buttonColors(containerColor = if (cameraState.isPaused) brandNavy else amberPause),
                 shape = RoundedCornerShape(12.dp)
-            ) {
-                Text(if (cameraState.isPaused) "Resume Scan" else "Pause Scan", color = Color.White, fontWeight = FontWeight.SemiBold)
-            }
+            ) { Text(if (cameraState.isPaused) "Resume Scan" else "Pause Scan", color = Color.White, fontWeight = FontWeight.SemiBold) }
             Button(
                 onClick = { showStopDialog = true },
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.buttonColors(containerColor = dangerRed),
                 shape = RoundedCornerShape(12.dp)
-            ) {
-                Text("Stop Scan", color = Color.White, fontWeight = FontWeight.SemiBold)
-            }
+            ) { Text("Stop Scan", color = Color.White, fontWeight = FontWeight.SemiBold) }
         }
 
         Spacer(Modifier.height(12.dp))
