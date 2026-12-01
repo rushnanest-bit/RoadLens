@@ -3,18 +3,23 @@ package com.roadlens.app.ui.components
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.roadlens.app.ai.RoadDefectDetector
 import com.roadlens.app.data.local.RoadLensDatabase
 import com.roadlens.app.data.repository.RoadInspectionRepository
+import com.roadlens.app.domain.model.DatasetLabSubMode
 import com.roadlens.app.domain.model.DetectionResult
 import com.roadlens.app.domain.model.RoadDetection
+import com.roadlens.app.ui.ComposeSemanticsTestHelper
 import com.roadlens.app.ui.theme.RoadLensTheme
 import com.roadlens.app.ui.viewmodel.CameraScanUiState
 import com.roadlens.app.ui.viewmodel.ImageScanUiState
-import com.roadlens.app.ui.viewmodel.ScanScreenUiState
 import com.roadlens.app.ui.viewmodel.ScanViewModel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,15 +52,28 @@ class ScanningSectionsComposeTest {
                     CameraScanSection(
                         cameraState = CameraScanUiState(
                             isScanning = true,
+                            isPaused = true,
+                            statusMessage = "Paused",
                             totalDetectionsInSession = 10,
                             potholesInSession = 4,
-                            cracksInSession = 6
+                            cracksInSession = 6,
+                            liveDetections = listOf(
+                                RoadDetection(3, "Pothole", 0.9f, 10f, 10f, 80f, 80f, 640, 640)
+                            )
                         ),
                         viewModel = scanViewModel,
                         detector = fakeDetector
                     )
                 }
             }
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Resume Scan"))
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Stop Scan"))
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Complete Scan Session"))
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Cancel"))
         }
     }
 
@@ -77,16 +95,18 @@ class ScanningSectionsComposeTest {
     }
 
     @Test
-    fun testDatasetLabSection_directComposition() {
+    fun testDatasetLabSection_switchesBetweenImageAndVideoTabs() {
+        lateinit var scanViewModel: ScanViewModel
         activityRule.scenario.onActivity { activity ->
             val db = RoadLensDatabase.getInstance(activity)
             val repo = RoadInspectionRepository(db)
-            val scanViewModel = ScanViewModel(fakeDetector, repo)
+            scanViewModel = ScanViewModel(fakeDetector, repo)
 
             activity.setContent {
+                val state by scanViewModel.uiState.collectAsState()
                 RoadLensTheme {
                     DatasetLabSection(
-                        uiState = ScanScreenUiState(),
+                        uiState = state,
                         viewModel = scanViewModel,
                         detector = fakeDetector,
                         onChooseImage = {},
@@ -95,5 +115,11 @@ class ScanningSectionsComposeTest {
                 }
             }
         }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Dataset Lab & Indoor Benchmarks"))
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText(DatasetLabSubMode.VIDEO.title))
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Select Road Video from Gallery"))
+        assertEquals(DatasetLabSubMode.VIDEO, scanViewModel.uiState.value.labSubMode)
     }
 }

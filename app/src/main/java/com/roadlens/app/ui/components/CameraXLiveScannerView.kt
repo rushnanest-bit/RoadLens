@@ -87,21 +87,12 @@ fun CameraXLiveScannerView(
 
                         imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
                             val now = System.currentTimeMillis()
-                            if (currentIsActive && (now - lastAnalyzedTime >= 1000L)) {
+                            if (shouldAnalyzeCameraFrame(currentIsActive, now, lastAnalyzedTime)) {
                                 lastAnalyzedTime = now
                                 val rotation = imageProxy.imageInfo.rotationDegrees
                                 val rawBitmap = runCatching { imageProxy.toBitmap() }.getOrNull()
-                                if (rawBitmap != null) {
-                                    val bitmap = if (rotation != 0) {
-                                        val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-                                        val rotated = Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
-                                        rawBitmap.recycle()
-                                        rotated
-                                    } else {
-                                        rawBitmap
-                                    }
-                                    val results = detector.detectOnly(bitmap)
-                                    bitmap.recycle()
+                                val results = processCameraFrameBitmap(rawBitmap, rotation, detector)
+                                if (results != null) {
                                     ContextCompat.getMainExecutor(ctx).execute {
                                         currentDetections = results
                                         currentOnFrameAnalyzed(results, now)
@@ -123,26 +114,62 @@ fun CameraXLiveScannerView(
         )
 
         Canvas(modifier = Modifier.fillMaxSize()) {
-            for (det in currentDetections) {
-                val colorInt = CLASS_COLORS.getOrElse(det.classIndex) { android.graphics.Color.RED }
-                val left = det.normLeft * size.width
-                val top = det.normTop * size.height
-                val width = (det.normRight - det.normLeft) * size.width
-                val height = (det.normBottom - det.normTop) * size.height
-                drawRect(Color(colorInt), Offset(left, top), Size(width, height), style = Stroke(width = 3.dp.toPx()))
+            drawCameraScannerDetections(currentDetections, textPaint, bgPaint)
+        }
+    }
+}
 
-                val label = "${det.className} ${String.format(Locale.US, "%.2f", det.confidence)}"
-                val padding = 8f
-                val labelWidth = textPaint.measureText(label) + (padding * 2)
-                val labelHeight = textPaint.textSize + (padding * 2)
-                val labelTop = max(0f, top - labelHeight)
+internal fun shouldAnalyzeCameraFrame(
+    isScanningActive: Boolean,
+    nowMs: Long,
+    lastAnalyzedMs: Long,
+    minIntervalMs: Long = 1000L
+): Boolean = isScanningActive && (nowMs - lastAnalyzedMs >= minIntervalMs)
 
-                bgPaint.color = colorInt
-                drawContext.canvas.nativeCanvas.apply {
-                    drawRect(left, labelTop, left + labelWidth, labelTop + labelHeight, bgPaint)
-                    drawText(label, left + padding, labelTop + textPaint.textSize + (padding / 2), textPaint)
-                }
-            }
+internal fun processCameraFrameBitmap(
+    rawBitmap: Bitmap?,
+    rotationDegrees: Int,
+    detector: RoadDefectDetector
+): List<RoadDetection>? {
+    if (rawBitmap == null) return null
+    val bitmap = if (rotationDegrees != 0) {
+        val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+        val rotated = Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
+        rawBitmap.recycle()
+        rotated
+    } else {
+        rawBitmap
+    }
+    return try {
+        runCatching { detector.detectOnly(bitmap) }.getOrNull()
+    } finally {
+        bitmap.recycle()
+    }
+}
+
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCameraScannerDetections(
+    detections: List<RoadDetection>,
+    textPaint: Paint,
+    bgPaint: Paint
+) {
+    for (det in detections) {
+        val colorInt = CLASS_COLORS.getOrElse(det.classIndex) { android.graphics.Color.RED }
+        val left = det.normLeft * size.width
+        val top = det.normTop * size.height
+        val width = (det.normRight - det.normLeft) * size.width
+        val height = (det.normBottom - det.normTop) * size.height
+        drawRect(Color(colorInt), Offset(left, top), Size(width, height), style = Stroke(width = 3.dp.toPx()))
+
+        val label = "${det.className} ${String.format(Locale.US, "%.2f", det.confidence)}"
+        val padding = 8f
+        val labelWidth = textPaint.measureText(label) + (padding * 2)
+        val labelHeight = textPaint.textSize + (padding * 2)
+        val labelTop = max(0f, top - labelHeight)
+
+        bgPaint.color = colorInt
+        drawContext.canvas.nativeCanvas.apply {
+            drawRect(left, labelTop, left + labelWidth, labelTop + labelHeight, bgPaint)
+            drawText(label, left + padding, labelTop + textPaint.textSize + (padding / 2), textPaint)
         }
     }
 }

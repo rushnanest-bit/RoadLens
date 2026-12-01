@@ -1,14 +1,26 @@
 package com.roadlens.app.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.Paint
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.roadlens.app.ai.RoadDefectDetector
 import com.roadlens.app.domain.model.DetectionResult
 import com.roadlens.app.domain.model.RoadDetection
+import com.roadlens.app.ui.ComposeSemanticsTestHelper
 import com.roadlens.app.ui.theme.RoadLensTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,9 +36,9 @@ class CanvasAndCameraComposeTest {
 
     private val fakeDetector = object : RoadDefectDetector {
         override fun isModelLoaded(): Boolean = true
-        override fun detect(bitmap: android.graphics.Bitmap): DetectionResult =
+        override fun detect(bitmap: Bitmap): DetectionResult =
             DetectionResult(bitmap, emptyList())
-        override fun detectOnly(bitmap: android.graphics.Bitmap): List<RoadDetection> = emptyList()
+        override fun detectOnly(bitmap: Bitmap): List<RoadDetection> = emptyList()
         override fun close() {}
     }
 
@@ -46,5 +58,92 @@ class CanvasAndCameraComposeTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun testShouldAnalyzeCameraFrame_respectsActiveAndInterval() {
+        assertFalse(shouldAnalyzeCameraFrame(isScanningActive = false, nowMs = 5000L, lastAnalyzedMs = 0L))
+        assertFalse(shouldAnalyzeCameraFrame(isScanningActive = true, nowMs = 1999L, lastAnalyzedMs = 1000L))
+        assertTrue(shouldAnalyzeCameraFrame(isScanningActive = true, nowMs = 2000L, lastAnalyzedMs = 1000L))
+        assertTrue(shouldAnalyzeCameraFrame(isScanningActive = true, nowMs = 2500L, lastAnalyzedMs = 1000L))
+    }
+
+    @Test
+    fun testProcessCameraFrameBitmap_handlesNullRotationAndErrors() {
+        var detectorCalls = 0
+        val sampleDetections = listOf(
+            RoadDetection(3, "Pothole", 0.91f, 10f, 10f, 30f, 30f, 40, 80)
+        )
+        var capturedSize: Pair<Int, Int>? = null
+        val recordingDetector = object : RoadDefectDetector {
+            override fun isModelLoaded(): Boolean = true
+            override fun detect(bitmap: Bitmap): DetectionResult = DetectionResult(bitmap, sampleDetections)
+            override fun detectOnly(bitmap: Bitmap): List<RoadDetection> {
+                detectorCalls++
+                capturedSize = bitmap.width to bitmap.height
+                return sampleDetections
+            }
+            override fun close() {}
+        }
+
+        assertNull(processCameraFrameBitmap(null, 0, recordingDetector))
+        assertEquals(0, detectorCalls)
+
+        val unrotated = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)
+        val unrotatedResult = processCameraFrameBitmap(unrotated, 0, recordingDetector)
+        assertEquals(sampleDetections, unrotatedResult)
+        assertEquals(80 to 40, capturedSize)
+        assertTrue(unrotated.isRecycled)
+
+        val rotated90 = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)
+        val rotatedResult = processCameraFrameBitmap(rotated90, 90, recordingDetector)
+        assertEquals(sampleDetections, rotatedResult)
+        assertEquals(40 to 80, capturedSize)
+        assertTrue(rotated90.isRecycled)
+
+        val rotated180 = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)
+        val rotated180Result = processCameraFrameBitmap(rotated180, 180, recordingDetector)
+        assertNotNull(rotated180Result)
+        assertEquals(80 to 40, capturedSize)
+        assertTrue(rotated180.isRecycled)
+
+        val failingDetector = object : RoadDefectDetector {
+            override fun isModelLoaded(): Boolean = true
+            override fun detect(bitmap: Bitmap): DetectionResult = error("fail")
+            override fun detectOnly(bitmap: Bitmap): List<RoadDetection> = throw IllegalStateException("inference error")
+            override fun close() {}
+        }
+        val errorBitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        val errorResult = processCameraFrameBitmap(errorBitmap, 0, failingDetector)
+        assertNull(errorResult)
+        assertTrue(errorBitmap.isRecycled)
+    }
+
+    @Test
+    fun testDrawCameraScannerDetections_rendersKnownAndFallbackDetections() {
+        val detections = listOf(
+            RoadDetection(3, "Pothole", 0.94f, 100f, 150f, 300f, 350f, 640, 640),
+            RoadDetection(99, "Unknown", 0.72f, 20f, 0f, 120f, 100f, 640, 640)
+        )
+        var drew = false
+
+        activityRule.scenario.onActivity { activity ->
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.BLACK
+                textSize = 26f
+                isFakeBoldText = true
+            }
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+            activity.setContent {
+                RoadLensTheme {
+                    Canvas(modifier = Modifier.size(300.dp)) {
+                        drawCameraScannerDetections(detections, textPaint, bgPaint)
+                        drew = true
+                    }
+                }
+            }
+        }
+        ComposeSemanticsTestHelper.waitForIdle()
+        assertTrue(drew)
     }
 }

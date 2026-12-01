@@ -106,4 +106,35 @@ class YoloPipelineInstrumentedTest {
         }
         detector.close()
     }
+
+    @Test
+    fun testYoloModelInspector_lifecycleAndReport() {
+        val inspector = YoloModelInspector(context)
+
+        var threwBeforeLoad = false
+        try {
+            inspector.inspectModel()
+        } catch (_: IllegalStateException) {
+            threwBeforeLoad = true
+        }
+        assertTrue(threwBeforeLoad)
+
+        inspector.loadModel()
+        val report = inspector.inspectModel()
+        assertTrue(report.contains("YOLO MODEL INFORMATION"))
+        assertTrue(report.contains("INPUT TENSORS"))
+        assertTrue(report.contains("OUTPUT TENSORS"))
+        assertTrue(report.contains("Name:"))
+        assertTrue(report.contains("Shape:"))
+        assertTrue(report.contains("Type:"))
+
+        inspector.close()
+        var threwAfterClose = false
+        try {
+            inspector.inspectModel()
+        } catch (_: IllegalStateException) {
+            threwAfterClose = true
+        }
+        assertTrue(threwAfterClose)
+    }
 }
