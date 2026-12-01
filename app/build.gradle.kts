@@ -170,3 +170,86 @@ tasks.register<JacocoReport>("jacocoTestReport") {
     }
 }
 
+tasks.register<JacocoReport>("jacocoCombinedReport") {
+    dependsOn("testDebugUnitTest", "connectedDebugAndroidTest")
+
+    reports {
+        xml.required.set(true)
+        html.required.set(true)
+        html.outputLocation.set(layout.buildDirectory.dir("reports/jacoco/jacocoCombinedReport/html"))
+    }
+
+    val coverageExclusions = listOf(
+        "**/R.class",
+        "**/R$*.class",
+        "**/BuildConfig.*",
+        "**/Manifest*.*",
+        "**/*Test*.*",
+        "android/**/*.*",
+        "**/*_Impl*.*",
+        "**/*Dao_Impl*.*",
+        "**/*Database_Impl*.*",
+        "**/*ComposableSingletons*.*",
+        "**/*\$WhenMappings*.*"
+    )
+
+    val kotlinDebugClasses = fileTree(layout.buildDirectory.dir("intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")) {
+        exclude(coverageExclusions)
+    }
+    val javaDebugClasses = fileTree(layout.buildDirectory.dir("intermediates/javac/debug/compileDebugJavaWithJavac/classes")) {
+        exclude(coverageExclusions)
+    }
+
+    sourceDirectories.setFrom(files("$projectDir/src/main/java"))
+    classDirectories.setFrom(files(kotlinDebugClasses, javaDebugClasses))
+
+    val unitTestExecFiles = fileTree(layout.buildDirectory) {
+        include(
+            "outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec",
+            "jacoco/testDebugUnitTest.exec"
+        )
+    }
+    val instrumentedTestEcFiles = fileTree(layout.buildDirectory) {
+        include("outputs/code_coverage/debugAndroidTest/connected/**/*.ec")
+    }
+
+    executionData.setFrom(unitTestExecFiles + instrumentedTestEcFiles)
+
+    doFirst {
+        val ecFiles = instrumentedTestEcFiles.files
+        if (ecFiles.isEmpty()) {
+            throw GradleException("No Android instrumented coverage data (.ec) found. connectedDebugAndroidTest must execute on a connected device or emulator before generating jacocoCombinedReport.")
+        }
+        val execFiles = unitTestExecFiles.files
+        if (execFiles.isEmpty()) {
+            throw GradleException("No JVM unit test coverage data (.exec) found. testDebugUnitTest must execute before generating jacocoCombinedReport.")
+        }
+    }
+
+    doLast {
+        val xmlReport = reports.xml.outputLocation.get().asFile
+        if (xmlReport.exists()) {
+            val dbf = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+            dbf.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
+            val doc = dbf.newDocumentBuilder().parse(xmlReport)
+            val counters = doc.getElementsByTagName("counter")
+            println("\n" + "=".repeat(45))
+            println("       ROADLENS COMBINED TEST COVERAGE")
+            println("=".repeat(45))
+            for (i in 0 until counters.length) {
+                val node = counters.item(i)
+                if (node.parentNode.nodeName == "report") {
+                    val type = node.attributes.getNamedItem("type").nodeValue
+                    val missed = node.attributes.getNamedItem("missed").nodeValue.toInt()
+                    val covered = node.attributes.getNamedItem("covered").nodeValue.toInt()
+                    val total = missed + covered
+                    val pct = if (total > 0) (covered.toDouble() / total) * 100 else 0.0
+                    println(String.format("%-15s : %6.2f%% (%d / %d)", type, pct, covered, total))
+                }
+            }
+            println("=".repeat(45) + "\n")
+        }
+    }
+}
+
+

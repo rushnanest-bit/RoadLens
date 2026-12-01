@@ -18,8 +18,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.roadlens.app.ai.RoadDefectDetector
+import com.roadlens.app.domain.model.RoadDetection
 import com.roadlens.app.domain.model.ScanOperationalMode
 import com.roadlens.app.ui.components.CameraScanSection
+import com.roadlens.app.ui.components.CameraXLiveScannerView
 import com.roadlens.app.ui.components.DatasetLabSection
 import com.roadlens.app.ui.viewmodel.ScanScreenUiState
 import com.roadlens.app.ui.viewmodel.ScanViewModel
@@ -36,7 +38,14 @@ fun ScanScreen(
     onChooseImage: () -> Unit,
     onChooseVideo: () -> Unit,
     modifier: Modifier = Modifier,
-    onNavigateToReport: () -> Unit = {}
+    onNavigateToReport: () -> Unit = {},
+    scannerContent: @Composable (
+        detector: RoadDefectDetector,
+        isScanningActive: Boolean,
+        onFrameAnalyzed: (List<RoadDetection>, Long) -> Unit
+    ) -> Unit = { det, active, onFrame ->
+        CameraXLiveScannerView(detector = det, isScanningActive = active, onFrameAnalyzed = onFrame)
+    }
 ) {
     val brandNavy = Color(0xFF0B1F3A)
 
@@ -70,7 +79,8 @@ fun ScanScreen(
                 cameraState = uiState.cameraState,
                 viewModel = viewModel,
                 detector = detector,
-                onNavigateToReport = onNavigateToReport
+                onNavigateToReport = onNavigateToReport,
+                scannerContent = scannerContent
             )
             ScanOperationalMode.DATASET_LAB -> DatasetLabSection(
                 uiState = uiState,

@@ -18,6 +18,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.roadlens.app.ai.RoadDefectDetector
 import com.roadlens.app.data.location.LocationTracker
+import com.roadlens.app.domain.model.RoadDetection
 import com.roadlens.app.domain.util.PermissionHelper
 import com.roadlens.app.ui.viewmodel.CameraScanUiState
 import com.roadlens.app.ui.viewmodel.ScanViewModel
@@ -32,7 +33,14 @@ fun CameraScanSection(
     cameraState: CameraScanUiState,
     viewModel: ScanViewModel,
     detector: RoadDefectDetector,
-    onNavigateToReport: () -> Unit = {}
+    onNavigateToReport: () -> Unit = {},
+    scannerContent: @Composable (
+        detector: RoadDefectDetector,
+        isScanningActive: Boolean,
+        onFrameAnalyzed: (List<RoadDetection>, Long) -> Unit
+    ) -> Unit = { det, active, onFrame ->
+        CameraXLiveScannerView(detector = det, isScanningActive = active, onFrameAnalyzed = onFrame)
+    }
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -123,14 +131,13 @@ fun CameraScanSection(
             onViewReport = onNavigateToReport
         )
     } else {
-        CameraXLiveScannerView(
-            detector = detector,
-            isScanningActive = !cameraState.isPaused,
-            onFrameAnalyzed = { dets, time ->
-                val loc = locationTracker.currentLocation.value
-                viewModel.processCameraFrame(dets, time, loc?.latitude, loc?.longitude, loc?.accuracy)
-            }
-        )
+        scannerContent(
+            detector,
+            !cameraState.isPaused
+        ) { dets, time ->
+            val loc = locationTracker.currentLocation.value
+            viewModel.processCameraFrame(dets, time, loc?.latitude, loc?.longitude, loc?.accuracy)
+        }
 
         Spacer(Modifier.height(10.dp))
         val (gpsLabel, gpsColor) = when {

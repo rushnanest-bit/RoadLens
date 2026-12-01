@@ -1,10 +1,7 @@
 package com.roadlens.app.ui.components
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -16,7 +13,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.roadlens.app.domain.model.MapDefectFilter
@@ -39,8 +35,6 @@ fun MapTopFilterBar(
     isSearching: Boolean = false
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    var defectExpanded by remember { mutableStateOf(false) }
-    var statusExpanded by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
 
     val brandNavy = Color(0xFF0B1F3A)
@@ -116,150 +110,28 @@ fun MapTopFilterBar(
 
             Spacer(Modifier.height(10.dp))
 
-            // Compact Filter Row: Two Dropdown Selectors Side-by-Side
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // 1. Defect Category Dropdown
-                Box(modifier = Modifier.weight(1f)) {
-                    val isDefectActive = defectFilter != MapDefectFilter.ALL
-                    Surface(
-                        onClick = { defectExpanded = true },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isDefectActive) brandNavy else inputBackground,
-                        border = if (!isDefectActive) BorderStroke(1.dp, Color(0xFFE5E7EB)) else null,
-                        modifier = Modifier.fillMaxWidth().height(38.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = defectFilter.title,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isDefectActive) Color.White else textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Text(
-                                text = if (defectExpanded) "▴" else "▾",
-                                fontSize = 11.sp,
-                                color = if (isDefectActive) Color.White else textSecondary,
-                                modifier = Modifier.padding(start = 4.dp)
-                            )
-                        }
-                    }
-
-                    DropdownMenu(
-                        expanded = defectExpanded,
-                        onDismissRequest = { defectExpanded = false },
-                        modifier = Modifier.background(Color.White)
-                    ) {
-                        MapDefectFilter.entries.forEach { f ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        f.title,
-                                        fontWeight = if (defectFilter == f) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (defectFilter == f) brandNavy else textPrimary,
-                                        fontSize = 13.sp
-                                    )
-                                },
-                                onClick = {
-                                    onDefectFilterSelected(f)
-                                    defectExpanded = false
-                                },
-                                trailingIcon = {
-                                    if (defectFilter == f) {
-                                        Text("✓", color = brandNavy, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
-
-                // 2. Review Status Dropdown
-                Box(modifier = Modifier.weight(1f)) {
-                    val isStatusActive = statusFilter != MapStatusFilter.ALL
-                    val activeBg = when (statusFilter) {
-                        MapStatusFilter.PENDING -> Color(0xFFF59E0B)
-                        MapStatusFilter.CONFIRMED -> Color(0xFF0EA5A4)
-                        MapStatusFilter.DISMISSED -> Color(0xFF64748B)
-                        else -> brandNavy
-                    }
-
-                    Surface(
-                        onClick = { statusExpanded = true },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isStatusActive) activeBg else inputBackground,
-                        border = if (!isStatusActive) BorderStroke(1.dp, Color(0xFFE5E7EB)) else null,
-                        modifier = Modifier.fillMaxWidth().height(38.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = statusFilter.title,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isStatusActive) Color.White else textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Text(
-                                text = if (statusExpanded) "▴" else "▾",
-                                fontSize = 11.sp,
-                                color = if (isStatusActive) Color.White else textSecondary,
-                                modifier = Modifier.padding(start = 4.dp)
-                            )
-                        }
-                    }
-
-                    DropdownMenu(
-                        expanded = statusExpanded,
-                        onDismissRequest = { statusExpanded = false },
-                        modifier = Modifier.background(Color.White)
-                    ) {
-                        MapStatusFilter.entries.forEach { s ->
-                            val dotColor = when (s) {
-                                MapStatusFilter.ALL -> null
-                                MapStatusFilter.PENDING -> Color(0xFFF59E0B)
-                                MapStatusFilter.CONFIRMED -> Color(0xFF0EA5A4)
-                                MapStatusFilter.DISMISSED -> Color(0xFF64748B)
-                            }
-                            DropdownMenuItem(
-                                leadingIcon = dotColor?.let { color ->
-                                    { Surface(shape = CircleShape, color = color, modifier = Modifier.size(8.dp)) {} }
-                                },
-                                text = {
-                                    Text(
-                                        s.title,
-                                        fontWeight = if (statusFilter == s) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (statusFilter == s) brandNavy else textPrimary,
-                                        fontSize = 13.sp
-                                    )
-                                },
-                                onClick = {
-                                    onStatusFilterSelected(s)
-                                    statusExpanded = false
-                                },
-                                trailingIcon = {
-                                    if (statusFilter == s) {
-                                        Text("✓", color = brandNavy, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
+                DefectFilterDropdown(
+                    defectFilter = defectFilter,
+                    onDefectFilterSelected = onDefectFilterSelected,
+                    brandNavy = brandNavy,
+                    textPrimary = textPrimary,
+                    textSecondary = textSecondary,
+                    inputBackground = inputBackground,
+                    modifier = Modifier.weight(1f)
+                )
+                StatusFilterDropdown(
+                    statusFilter = statusFilter,
+                    onStatusFilterSelected = onStatusFilterSelected,
+                    brandNavy = brandNavy,
+                    textPrimary = textPrimary,
+                    textSecondary = textSecondary,
+                    inputBackground = inputBackground,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
