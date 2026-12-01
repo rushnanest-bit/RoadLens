@@ -14,6 +14,7 @@ import com.roadlens.app.domain.model.DetectionResult
 import com.roadlens.app.domain.model.RoadDetection
 import com.roadlens.app.ui.ComposeSemanticsTestHelper
 import com.roadlens.app.ui.theme.RoadLensTheme
+import com.roadlens.app.ui.viewmodel.CameraScanUiState
 import com.roadlens.app.ui.viewmodel.OverviewMetricsUiState
 import com.roadlens.app.ui.viewmodel.ReportViewModel
 import com.roadlens.app.ui.viewmodel.ScanScreenUiState
@@ -202,10 +203,49 @@ class ScreensComposeTest {
                         viewModel = scanViewModel,
                         detector = fakeDetector,
                         onChooseImage = {},
-                        onChooseVideo = {}
+                        onChooseVideo = {},
+                        scannerContent = { _, _, _ ->
+                            androidx.compose.material3.Text("Fake Camera Scanner")
+                        }
                     )
                 }
             }
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Live Fleet Scan"))
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.hasText("Dataset Lab"))
+            assertTrue(ComposeSemanticsTestHelper.hasText("Start New Scan"))
+        }
+    }
+
+    @Test
+    fun testScanScreen_activeScanningUsesInjectedScannerContentWithoutCameraX() {
+        activityRule.scenario.onActivity { activity ->
+            val db = RoadLensDatabase.getInstance(activity)
+            val repo = RoadInspectionRepository(db)
+            val scanViewModel = ScanViewModel(fakeDetector, repo)
+
+            activity.setContent {
+                RoadLensTheme {
+                    ScanScreen(
+                        uiState = ScanScreenUiState(
+                            cameraState = CameraScanUiState(isScanning = true, isPaused = false, statusMessage = "Scanning live")
+                        ),
+                        viewModel = scanViewModel,
+                        detector = fakeDetector,
+                        onChooseImage = {},
+                        onChooseVideo = {},
+                        scannerContent = { _, _, _ ->
+                            androidx.compose.material3.Text("Fake Camera Scanner")
+                        }
+                    )
+                }
+            }
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Fake Camera Scanner"))
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.hasText("Pause Scan"))
+            assertTrue(ComposeSemanticsTestHelper.hasText("Stop Scan"))
         }
     }
 }

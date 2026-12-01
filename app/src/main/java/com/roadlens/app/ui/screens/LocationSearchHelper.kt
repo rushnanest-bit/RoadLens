@@ -62,16 +62,20 @@ object LocationSearchHelper {
                 connectTimeout = 4000
                 readTimeout = 4000
             }
-            if (conn.responseCode == 200) {
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val array = JSONArray(body)
-                if (array.length() > 0) {
-                    val first = array.getJSONObject(0)
-                    val lat = first.getDouble("lat")
-                    val lon = first.getDouble("lon")
-                    val name = first.optString("name").ifBlank { trimmed }
-                    return@withContext SearchLocationResult(name, lat, lon)
+            try {
+                if (conn.responseCode == 200) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val array = JSONArray(body)
+                    if (array.length() > 0) {
+                        val first = array.getJSONObject(0)
+                        val lat = first.getDouble("lat")
+                        val lon = first.getDouble("lon")
+                        val name = first.optString("name").ifBlank { trimmed }
+                        return@withContext SearchLocationResult(name, lat, lon)
+                    }
                 }
+            } finally {
+                conn.disconnect()
             }
         }
         null

@@ -146,4 +146,46 @@ class CanvasAndCameraComposeTest {
         ComposeSemanticsTestHelper.waitForIdle()
         assertTrue(drew)
     }
+
+    @Test
+    fun testCameraXLiveScannerView_surfacesCameraUnavailableErrorWithoutCrashing() {
+        var capturedError: Throwable? = null
+        val failedFuture = object : com.google.common.util.concurrent.ListenableFuture<androidx.camera.lifecycle.ProcessCameraProvider> {
+            override fun addListener(listener: Runnable, executor: java.util.concurrent.Executor) {
+                executor.execute(listener)
+            }
+            override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
+            override fun isCancelled(): Boolean = false
+            override fun isDone(): Boolean = true
+            override fun get(): androidx.camera.lifecycle.ProcessCameraProvider {
+                throw java.util.concurrent.ExecutionException(
+                    androidx.camera.core.InitializationException(
+                        androidx.camera.core.CameraUnavailableException(
+                            androidx.camera.core.CameraUnavailableException.CAMERA_UNAVAILABLE_DO_NOT_DISTURB,
+                            "Available cameras: 0"
+                        )
+                    )
+                )
+            }
+            override fun get(timeout: Long, unit: java.util.concurrent.TimeUnit): androidx.camera.lifecycle.ProcessCameraProvider = get()
+        }
+
+        activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                RoadLensTheme {
+                    CameraXLiveScannerView(
+                        detector = fakeDetector,
+                        isScanningActive = true,
+                        onFrameAnalyzed = { _, _ -> },
+                        onCameraError = { capturedError = it },
+                        cameraProviderFutureProvider = { failedFuture }
+                    )
+                }
+            }
+        }
+
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Available cameras: 0", substring = true))
+        assertNotNull(capturedError)
+        assertTrue(capturedError is androidx.camera.core.InitializationException)
+    }
 }

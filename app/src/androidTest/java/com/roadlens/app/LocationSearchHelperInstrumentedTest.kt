@@ -2,13 +2,16 @@ package com.roadlens.app
 
 import android.content.Context
 import android.location.Address
+import android.security.NetworkSecurityPolicy
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.roadlens.app.ui.screens.LocationSearchHelper
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.IOException
@@ -27,10 +30,18 @@ class LocationSearchHelperInstrumentedTest {
             val t = thread(start = true) {
                 runCatching {
                     server.accept().use { socket ->
-                        socket.getInputStream().bufferedReader().readLine()
-                        val response = "HTTP/1.1 $statusLine\r\nContent-Type: application/json\r\nContent-Length: ${body.toByteArray().size}\r\nConnection: close\r\n\r\n$body"
-                        socket.getOutputStream().write(response.toByteArray())
-                        socket.getOutputStream().flush()
+                        val reader = socket.getInputStream().bufferedReader()
+                        var line = reader.readLine()
+                        while (!line.isNullOrEmpty()) {
+                            line = reader.readLine()
+                        }
+                        val bodyBytes = body.toByteArray(Charsets.UTF_8)
+                        val headers = "HTTP/1.1 $statusLine\r\nContent-Type: application/json\r\nContent-Length: ${bodyBytes.size}\r\nConnection: close\r\n\r\n"
+                        socket.getOutputStream().apply {
+                            write(headers.toByteArray(Charsets.UTF_8))
+                            write(bodyBytes)
+                            flush()
+                        }
                     }
                 }
             }
@@ -96,6 +107,9 @@ class LocationSearchHelperInstrumentedTest {
 
     @Test
     fun testSearchLocation_geocoderEmptyNullOrMissingCoords_usesLocalFallback() = runBlocking {
+        assertTrue(NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted("127.0.0.1"))
+        assertFalse(NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted("example.com"))
+
         val missingLat = Address(Locale.US).apply { longitude = 77.59 }
         val missingLon = Address(Locale.US).apply { latitude = 12.97 }
 

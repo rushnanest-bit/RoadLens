@@ -1,5 +1,6 @@
 package com.roadlens.app.ui.components
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -10,11 +11,9 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,19 +21,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.common.util.concurrent.ListenableFuture
 import com.roadlens.app.ai.RoadDefectDetector
 import com.roadlens.app.ai.YoloConstants.CLASS_COLORS
 import com.roadlens.app.domain.model.RoadDetection
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import kotlin.math.max
 
@@ -47,16 +48,21 @@ fun CameraXLiveScannerView(
     detector: RoadDefectDetector,
     isScanningActive: Boolean,
     onFrameAnalyzed: (detections: List<RoadDetection>, timestampMs: Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onCameraError: (Throwable) -> Unit = {},
+    cameraProviderFutureProvider: (Context) -> ListenableFuture<ProcessCameraProvider> = {
+        ProcessCameraProvider.getInstance(it)
+    }
 ) {
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var currentDetections by remember { mutableStateOf<List<RoadDetection>>(emptyList()) }
+    var cameraError by remember { mutableStateOf<String?>(null) }
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     var lastAnalyzedTime by remember { mutableLongStateOf(0L) }
 
     val currentIsActive by rememberUpdatedState(isScanningActive)
     val currentOnFrameAnalyzed by rememberUpdatedState(onFrameAnalyzed)
+    val currentOnCameraError by rememberUpdatedState(onCameraError)
 
     val textPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.BLACK; textSize = 26f; isFakeBoldText = true }
@@ -74,9 +80,17 @@ fun CameraXLiveScannerView(
         AndroidView(
             factory = { ctx ->
                 PreviewView(ctx).apply {
-                    val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
+                    val cameraProviderFuture = cameraProviderFutureProvider(ctx)
                     cameraProviderFuture.addListener({
-                        val cameraProvider = cameraProviderFuture.get()
+                        val cameraProvider = try {
+                            cameraProviderFuture.get()
+                        } catch (e: Exception) {
+                            val cause = if (e is ExecutionException) e.cause ?: e else e
+                            cameraError = cause.localizedMessage ?: "Camera unavailable"
+                            currentOnCameraError(cause)
+                            return@addListener
+                        }
+
                         val preview = Preview.Builder().build().also {
                             it.surfaceProvider = this.surfaceProvider
                         }
@@ -102,10 +116,12 @@ fun CameraXLiveScannerView(
                             imageProxy.close()
                         }
 
-                        val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
                         runCatching {
                             cameraProvider.unbindAll()
-                            cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview, imageAnalysis)
+                            cameraProvider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageAnalysis)
+                        }.onFailure { error ->
+                            cameraError = error.localizedMessage ?: "Failed to bind camera"
+                            currentOnCameraError(error)
                         }
                     }, ContextCompat.getMainExecutor(ctx))
                 }
@@ -115,6 +131,10 @@ fun CameraXLiveScannerView(
 
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCameraScannerDetections(currentDetections, textPaint, bgPaint)
+        }
+
+        cameraError?.let { message ->
+            Text(message, color = Color.White, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(16.dp))
         }
     }
 }
@@ -147,7 +167,7 @@ internal fun processCameraFrameBitmap(
     }
 }
 
-internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCameraScannerDetections(
+internal fun DrawScope.drawCameraScannerDetections(
     detections: List<RoadDetection>,
     textPaint: Paint,
     bgPaint: Paint

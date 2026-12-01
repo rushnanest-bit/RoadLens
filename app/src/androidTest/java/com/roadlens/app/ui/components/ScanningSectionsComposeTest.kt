@@ -42,6 +42,8 @@ class ScanningSectionsComposeTest {
 
     @Test
     fun testCameraScanSection_directComposition() {
+        var fakeScannerMounted = false
+        var observedScanningActive: Boolean? = null
         activityRule.scenario.onActivity { activity ->
             val db = RoadLensDatabase.getInstance(activity)
             val repo = RoadInspectionRepository(db)
@@ -62,11 +64,19 @@ class ScanningSectionsComposeTest {
                             )
                         ),
                         viewModel = scanViewModel,
-                        detector = fakeDetector
+                        detector = fakeDetector,
+                        scannerContent = { _, isScanningActive, _ ->
+                            fakeScannerMounted = true
+                            observedScanningActive = isScanningActive
+                            androidx.compose.material3.Text("Fake Camera Preview")
+                        }
                     )
                 }
             }
         }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Fake Camera Preview"))
+        assertTrue(fakeScannerMounted)
+        assertEquals(false, observedScanningActive)
         assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Resume Scan"))
         activityRule.scenario.onActivity {
             assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Stop Scan"))
