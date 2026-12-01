@@ -140,4 +140,33 @@ class ReportExportHelperTest {
         assertTrue(lines[1].contains("\"Crack, Severe\",0.00,N/A,77.5946"))
         assertTrue(lines[2].contains("1.00,12.9716,N/A"))
     }
+
+    @Test
+    fun generateSessionCsv_filtersOnlySelectedSessionEvents() {
+        val otherEvent = sampleEvent.copy(eventId = 202, sessionId = "sess-02", className = "Alligator Crack")
+        val csv = ReportExportHelper.generateSessionCsv(sampleSession, listOf(sampleEvent, otherEvent))
+        val lines = csv.trim().split("\n")
+
+        assertEquals(2, lines.size)
+        assertTrue(lines[1].contains("101,sess-01"))
+        assertTrue(!csv.contains("sess-02"))
+        assertTrue(!csv.contains("Alligator Crack"))
+    }
+
+    @Test
+    fun generateSessionCsv_withNoMatchingEvents_returnsHeaderOnly() {
+        val otherEvent = sampleEvent.copy(eventId = 202, sessionId = "sess-02")
+        val csv = ReportExportHelper.generateSessionCsv(sampleSession, listOf(otherEvent))
+
+        assertEquals(
+            "Event ID,Session ID,Vehicle,Timestamp,Hazard Type,Confidence,Latitude,Longitude,Review Status\n",
+            csv
+        )
+    }
+
+    @Test
+    fun sessionMetadataHelpers_formatPrefixAndSubject() {
+        assertEquals("roadlens_session_sess-01", ReportExportHelper.sessionFilePrefix(sampleSession))
+        assertEquals("RoadLens Session Report - PATROL-07", ReportExportHelper.sessionShareSubject(sampleSession))
+    }
 }

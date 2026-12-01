@@ -33,9 +33,28 @@ object ReportExportHelper {
         return sb.toString()
     }
 
-    fun shareCsvReport(context: Context, csvContent: String) {
+    fun generateSessionCsv(session: ScanSessionEntity, events: List<DetectionEventEntity>): String {
+        val sessionEvents = events.filter { it.sessionId == session.sessionId }
+        return generateCsv(listOf(session), sessionEvents)
+    }
+
+    fun sessionFilePrefix(session: ScanSessionEntity): String =
+        "roadlens_session_${session.sessionId}"
+
+    fun sessionShareSubject(session: ScanSessionEntity): String =
+        "RoadLens Session Report - ${session.vehicleLabel}"
+
+    fun shareCsvReport(
+        context: Context,
+        csvContent: String,
+        fileNamePrefix: String = "roadlens_inspection_report",
+        subject: String = "RoadLens Road Inspection Report"
+    ) {
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val file = File(exportDir, "roadlens_inspection_report_${System.currentTimeMillis()}.csv")
+        val safePrefix = fileNamePrefix
+            .replace(Regex("[^A-Za-z0-9_-]"), "_")
+            .ifBlank { "roadlens_inspection_report" }
+        val file = File(exportDir, "${safePrefix}_${System.currentTimeMillis()}.csv")
         file.writeText(csvContent)
 
         val uri = FileProvider.getUriForFile(
@@ -46,7 +65,7 @@ object ReportExportHelper {
 
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/csv"
-            putExtra(Intent.EXTRA_SUBJECT, "RoadLens Road Inspection Report")
+            putExtra(Intent.EXTRA_SUBJECT, subject)
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }

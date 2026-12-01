@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,7 +30,8 @@ import java.util.Locale
 @Composable
 fun SessionDetailDialog(
     detail: SessionDetailReport,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onExportCsv: () -> Unit = {}
 ) {
     val brandNavy = Color(0xFF0B1F3A)
     val timeFormat = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
@@ -113,11 +115,19 @@ fun SessionDetailDialog(
         },
         confirmButton = {
             Button(
-                onClick = onDismiss,
+                onClick = onExportCsv,
                 colors = ButtonDefaults.buttonColors(containerColor = brandNavy),
                 shape = RoundedCornerShape(10.dp)
             ) {
-                Text("Close", color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text("Export Session CSV", color = Color.White, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("Close", color = Color(0xFF4B5563), fontWeight = FontWeight.SemiBold)
             }
         },
         containerColor = Color.White,

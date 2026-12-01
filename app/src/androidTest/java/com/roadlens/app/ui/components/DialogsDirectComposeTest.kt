@@ -245,10 +245,41 @@ class DialogsDirectComposeTest {
             assertTrue(ComposeSemanticsTestHelper.hasText("Longitudinal Crack"))
             assertTrue(ComposeSemanticsTestHelper.hasText("GPS: N/A, N/A"))
             assertTrue(ComposeSemanticsTestHelper.hasText("78%"))
+            assertTrue(ComposeSemanticsTestHelper.hasText("Export Session CSV"))
             assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Close"))
         }
         ComposeSemanticsTestHelper.waitForIdle()
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun testSessionDetailDialog_exportSessionCsvInvokesCallback() {
+        var exported = false
+        val session = ScanSessionEntity(
+            sessionId = "session-export",
+            vehicleLabel = "Patrol-11",
+            routeLabel = "Outer Ring",
+            startedAt = 1700000000000L
+        )
+        val detail = SessionDetailReport(session = session, events = emptyList())
+
+        activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                RoadLensTheme {
+                    SessionDetailDialog(
+                        detail = detail,
+                        onDismiss = {},
+                        onExportCsv = { exported = true }
+                    )
+                }
+            }
+        }
+        ComposeSemanticsTestHelper.waitForIdle()
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export Session CSV"))
+        }
+        ComposeSemanticsTestHelper.waitForIdle()
+        assertTrue(exported)
     }
 
     @Test

@@ -190,6 +190,81 @@ class ScreensComposeTest {
     }
 
     @Test
+    fun testReportScreen_exportAllAndIndividualSessionCsv() {
+        lateinit var db: RoadLensDatabase
+        var capturedCsv: String? = null
+        var capturedPrefix: String? = null
+        var capturedSubject: String? = null
+
+        activityRule.scenario.onActivity { activity ->
+            db = Room.inMemoryDatabaseBuilder(activity, RoadLensDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+            runBlocking {
+                db.scanSessionDao().insertSession(
+                    ScanSessionEntity("rep-1", "Truck-A", "Route 1", 1000L, 5000L, "COMPLETED")
+                )
+                db.scanSessionDao().insertSession(
+                    ScanSessionEntity("rep-2", "Van-B", "Route 2", 6000L, status = "ACTIVE")
+                )
+                db.detectionEventDao().insertEvents(
+                    listOf(
+                        DetectionEventEntity(1L, "rep-1", 2000L, 3, "Pothole", 0.91f, 10f, 10f, 50f, 50f),
+                        DetectionEventEntity(2L, "rep-2", 7000L, 0, "Longitudinal Crack", 0.84f, 20f, 20f, 60f, 60f)
+                    )
+                )
+            }
+            val repo = RoadInspectionRepository(db)
+            val reportViewModel = ReportViewModel(repo)
+
+            activity.setContent {
+                RoadLensTheme {
+                    ReportScreen(
+                        viewModel = reportViewModel,
+                        onShareCsv = { csv, prefix, subject ->
+                            capturedCsv = csv
+                            capturedPrefix = prefix
+                            capturedSubject = subject
+                        }
+                    )
+                }
+            }
+        }
+
+        try {
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Truck-A"))
+
+            // 1. Export All Data
+            activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export CSV"))
+            }
+            ComposeSemanticsTestHelper.waitForIdle()
+            assertTrue(capturedCsv?.contains("rep-1") == true)
+            assertTrue(capturedCsv?.contains("rep-2") == true)
+            assertTrue(capturedPrefix == "roadlens_inspection_report")
+
+            // 2. Select Individual Session and Export Session CSV
+            capturedCsv = null
+            activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Truck-A"))
+            }
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export Session CSV"))
+            activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export Session CSV"))
+            }
+            ComposeSemanticsTestHelper.waitForIdle()
+            assertTrue(capturedCsv?.contains("rep-1") == true)
+            assertTrue(capturedCsv?.contains("Pothole") == true)
+            assertTrue(capturedCsv?.contains("rep-2") == false)
+            assertTrue(capturedCsv?.contains("Longitudinal Crack") == false)
+            assertTrue(capturedPrefix == "roadlens_session_rep-1")
+            assertTrue(capturedSubject == "RoadLens Session Report - Truck-A")
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun testScanScreen_directComposition() {
         activityRule.scenario.onActivity { activity ->
             val db = RoadLensDatabase.getInstance(activity)

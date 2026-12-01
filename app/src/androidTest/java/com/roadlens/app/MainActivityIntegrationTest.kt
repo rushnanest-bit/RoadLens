@@ -7,11 +7,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.roadlens.app.ai.RoadDefectDetector
 import com.roadlens.app.data.local.RoadLensDatabase
 import com.roadlens.app.data.repository.RoadInspectionRepository
 import com.roadlens.app.domain.model.DetectionResult
 import com.roadlens.app.domain.model.RoadDetection
+import com.roadlens.app.domain.util.PermissionHelper
 import com.roadlens.app.ui.theme.RoadLensTheme
 import com.roadlens.app.ui.viewmodel.MapViewModel
 import com.roadlens.app.ui.viewmodel.ReportViewModel
@@ -44,6 +46,12 @@ class MainActivityIntegrationTest {
 
     @Test
     fun testMainActivityLifecycleLaunch() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val packageName = instrumentation.targetContext.packageName
+        PermissionHelper.REQUIRED_SCAN_PERMISSIONS.forEach { permission ->
+            instrumentation.uiAutomation.grantRuntimePermission(packageName, permission)
+        }
+
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 assertNotNull(activity)

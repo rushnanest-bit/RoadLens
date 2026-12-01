@@ -7,6 +7,7 @@ import com.roadlens.app.data.local.entity.ScanSessionEntity
 import com.roadlens.app.data.repository.RoadInspectionRepository
 import com.roadlens.app.domain.model.SessionDetailReport
 import com.roadlens.app.domain.model.SessionReportItem
+import com.roadlens.app.domain.util.ReportExportHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -61,5 +62,17 @@ class ReportViewModel(
             val events = rawEvents.value.filter { it.sessionId == session.sessionId }
             _selectedSessionDetail.value = SessionDetailReport(session, events)
         }
+    }
+
+    fun generateAllSessionsCsv(): String? {
+        val sessions = rawSessions.value
+        val events = rawEvents.value
+        if (sessions.isEmpty() && events.isEmpty()) return null
+        return ReportExportHelper.generateCsv(sessions, events)
+    }
+
+    fun generateSessionCsv(session: ScanSessionEntity): String {
+        val sessionEvents = rawEvents.value.filter { it.sessionId == session.sessionId }
+        return ReportExportHelper.generateSessionCsv(session, sessionEvents)
     }
 }

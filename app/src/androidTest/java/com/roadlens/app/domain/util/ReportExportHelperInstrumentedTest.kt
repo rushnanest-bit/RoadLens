@@ -85,4 +85,42 @@ class ReportExportHelperInstrumentedTest {
 
         exportedFiles.forEach { it.delete() }
     }
+
+    @Test
+    fun testShareCsvReport_withSessionPrefixAndSubject_usesSessionMetadata() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val exportDir = File(baseContext.cacheDir, "exports")
+        exportDir.listFiles()?.forEach { it.delete() }
+
+        var capturedIntent: Intent? = null
+        val capturingContext = object : ContextWrapper(baseContext) {
+            override fun startActivity(intent: Intent?) {
+                capturedIntent = intent
+            }
+        }
+
+        val session = ScanSessionEntity(
+            sessionId = "sess/42",
+            vehicleLabel = "Truck-09",
+            routeLabel = "Ring Road",
+            startedAt = 1700000000000L
+        )
+        val csv = ReportExportHelper.generateSessionCsv(session, emptyList())
+        ReportExportHelper.shareCsvReport(
+            context = capturingContext,
+            csvContent = csv,
+            fileNamePrefix = ReportExportHelper.sessionFilePrefix(session),
+            subject = ReportExportHelper.sessionShareSubject(session)
+        )
+
+        @Suppress("DEPRECATION")
+        val targetIntent = capturedIntent?.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+        assertEquals("RoadLens Session Report - Truck-09", targetIntent?.getStringExtra(Intent.EXTRA_SUBJECT))
+
+        val exportedFiles = exportDir.listFiles()?.filter { it.name.endsWith(".csv") }.orEmpty()
+        assertEquals(1, exportedFiles.size)
+        assertTrue(exportedFiles.first().name.startsWith("roadlens_session_sess_42_"))
+
+        exportedFiles.forEach { it.delete() }
+    }
 }
