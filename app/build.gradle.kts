@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.cyclonedx)
     id("jacoco")
 }
 
@@ -100,6 +101,13 @@ dependencies {
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
+}
+
+tasks.named<org.cyclonedx.gradle.CyclonedxDirectTask>("cyclonedxDirectBom") {
+    includeConfigs.set(listOf("releaseRuntimeClasspath"))
+    jsonOutput.set(layout.buildDirectory.file("reports/cyclonedx/roadlens-sbom.cdx.json"))
+    xmlOutput.set(layout.buildDirectory.file("reports/cyclonedx/roadlens-sbom.cdx.xml"))
+    includeLicenseText.set(false)
 }
 
 tasks.register<JacocoReport>("jacocoTestReport") {
