@@ -43,12 +43,14 @@ class ReportViewModel(
             val potholes = sessionEvents.count { it.classId == 3 }
             val cracks = sessionEvents.count { it.classId in listOf(0, 1, 2) }
             val other = sessionEvents.size - (potholes + cracks)
+            val snapshots = sessionEvents.mapNotNull { it.evidencePath ?: it.originalEvidencePath }.distinct().size
             SessionReportItem(
                 session = session,
                 totalHazards = sessionEvents.size,
                 potholes = potholes,
                 cracks = cracks,
-                otherHazards = other
+                otherHazards = other,
+                snapshotCount = snapshots
             )
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -61,6 +63,15 @@ class ReportViewModel(
         viewModelScope.launch {
             val events = rawEvents.value.filter { it.sessionId == session.sessionId }
             _selectedSessionDetail.value = SessionDetailReport(session, events)
+        }
+    }
+
+    fun deleteSession(sessionId: String) {
+        viewModelScope.launch {
+            repository.deleteSession(sessionId)
+            if (_selectedSessionDetail.value?.session?.sessionId == sessionId) {
+                _selectedSessionDetail.value = null
+            }
         }
     }
 

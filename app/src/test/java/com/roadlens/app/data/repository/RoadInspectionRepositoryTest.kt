@@ -45,6 +45,9 @@ class RoadInspectionRepositoryTest {
             val idx = sessions.indexOfFirst { it.sessionId == sessionId }
             if (idx >= 0) sessions[idx] = sessions[idx].copy(status = status)
         }
+        override suspend fun deleteSessionById(sessionId: String) {
+            sessions.removeAll { it.sessionId == sessionId }
+        }
     }
 
     private class FakeDetectionEventDao : DetectionEventDao {
@@ -63,6 +66,8 @@ class RoadInspectionRepositoryTest {
         }
         override fun getEventsForSession(sessionId: String): Flow<List<DetectionEventEntity>> =
             kotlinx.coroutines.flow.flow { emit(events.filter { it.sessionId == sessionId }) }
+        override suspend fun getEventsForSessionOnce(sessionId: String): List<DetectionEventEntity> =
+            events.filter { it.sessionId == sessionId }
         override fun getAllEvents(): Flow<List<DetectionEventEntity>> = kotlinx.coroutines.flow.flow { emit(events.toList()) }
         override fun getTotalHazardsCount(): Flow<Int> = kotlinx.coroutines.flow.flow { emit(events.size) }
         override fun getPotholesCount(): Flow<Int> = kotlinx.coroutines.flow.flow { emit(events.count { it.classId == 3 }) }

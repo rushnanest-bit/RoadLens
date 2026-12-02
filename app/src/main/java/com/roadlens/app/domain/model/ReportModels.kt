@@ -12,7 +12,8 @@ data class SessionReportItem(
     val totalHazards: Int,
     val potholes: Int,
     val cracks: Int,
-    val otherHazards: Int
+    val otherHazards: Int,
+    val snapshotCount: Int = 0
 )
 
 data class SessionDetailReport(

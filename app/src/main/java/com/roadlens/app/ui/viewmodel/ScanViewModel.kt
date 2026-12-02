@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.roadlens.app.ai.RoadDefectDetector
 import com.roadlens.app.data.repository.RoadInspectionRepository
+import com.roadlens.app.data.storage.EvidenceStorage
 import com.roadlens.app.domain.model.DatasetLabSubMode
 import com.roadlens.app.domain.model.RoadDetection
 import com.roadlens.app.domain.model.ScanOperationalMode
@@ -20,19 +21,22 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 /**
- * ViewModel managing RoadLens scanning workflows, timeline tracking, and persistence.
+ * ViewModel managing RoadLens scanning workflows, deduplicated live evidence capture, and persistence.
  * Maintained strictly under 200 lines per project engineering rules.
  */
 class ScanViewModel(
     private val detector: RoadDefectDetector,
-    private val repository: RoadInspectionRepository? = null
+    private val repository: RoadInspectionRepository? = null,
+    evidenceStorage: EvidenceStorage? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ScanScreenUiState())
     val uiState: StateFlow<ScanScreenUiState> = _uiState.asStateFlow()
+    private val evidenceCoordinator = LiveEvidenceCoordinator(repository, evidenceStorage)
 
     init {
         repository?.let { repo ->
@@ -77,6 +81,7 @@ class ScanViewModel(
         val startLoc = startLocation?.trim()?.ifBlank { "Depot" } ?: "Depot"
         viewModelScope.launch {
             val sid = repository?.startSession(activeVehicle, startLoc, "CAMERA", startLoc) ?: "camera-session"
+            evidenceCoordinator.reset(sid)
             _uiState.update { cur ->
                 cur.copy(vehicleRegistration = activeVehicle, registeredVehicles = (cur.registeredVehicles + activeVehicle).distinct(),
                     cameraState = cur.cameraState.copy(
@@ -105,8 +110,8 @@ class ScanViewModel(
         val sid = cur.activeSessionId ?: "local"
         val startLoc = cur.startLocation ?: "Start Depot"
         val dest = stopLocation?.trim()?.ifBlank { "Destination" } ?: "Destination"
-        val vehicle = _uiState.value.vehicleRegistration
-        val summary = SessionSummaryData(sid, vehicle, startLoc, dest, cur.totalDetectionsInSession, cur.potholesInSession, cur.cracksInSession)
+        val summary = SessionSummaryData(sid, _uiState.value.vehicleRegistration, startLoc, dest, cur.totalDetectionsInSession, cur.potholesInSession, cur.cracksInSession)
+        evidenceCoordinator.reset(null)
         viewModelScope.launch {
             if (cur.activeSessionId != null) repository?.finishSession(cur.activeSessionId, dest)
             _uiState.update { it.copy(cameraState = it.cameraState.copy(isScanning = false, isPaused = false, activeSessionId = null, stopLocation = dest, completedSummary = summary, statusMessage = "Scan session completed at $dest.")) }
@@ -115,17 +120,33 @@ class ScanViewModel(
 
     fun dismissCompletionSummary() = _uiState.update { it.copy(cameraState = it.cameraState.copy(completedSummary = null)) }
 
-    fun processCameraFrame(detections: List<RoadDetection>, timestampMs: Long, lat: Double? = null, lon: Double? = null, accuracy: Float? = null) {
-        if (_uiState.value.cameraState.isPaused || !_uiState.value.cameraState.isScanning) return
-        val sid = _uiState.value.cameraState.activeSessionId ?: "local"
-        viewModelScope.launch { repository?.recordDetections(sid, detections, timestampMs, lat, lon, accuracy) }
-        val p = detections.count { it.classIndex == 3 }
-        val status = if (detections.isEmpty()) "Live: Road surface clear." else "Live: Detected ${detections.size} defect(s)."
+    fun processCameraFrame(detections: List<RoadDetection>, timestampMs: Long, lat: Double? = null, lon: Double? = null, accuracy: Float? = null, frameBitmap: Bitmap? = null) {
+        val recycled = AtomicBoolean(false)
+        fun recycleOnce() {
+            if (frameBitmap != null && recycled.compareAndSet(false, true) && !frameBitmap.isRecycled) frameBitmap.recycle()
+        }
+        val cam = _uiState.value.cameraState
+        if (cam.isPaused || !cam.isScanning) { recycleOnce(); return }
+        val sid = cam.activeSessionId ?: "local"
+        val accepted = evidenceCoordinator.filterAccepted(sid, detections, timestampMs)
+        if (accepted.isEmpty()) {
+            recycleOnce()
+        } else {
+            viewModelScope.launch {
+                evidenceCoordinator.persistAcceptedEvidence(sid, accepted, timestampMs, lat, lon, accuracy, frameBitmap) { recycleOnce() }
+            }
+        }
+        val p = accepted.count { it.classIndex == 3 }
+        val status = when {
+            detections.isEmpty() -> "Live: Road surface clear."
+            accepted.isEmpty() -> "Live: Tracking ${detections.size} defect(s)."
+            else -> "Live: Detected ${accepted.size} new defect(s)."
+        }
         _uiState.update { cur ->
             cur.copy(cameraState = cur.cameraState.copy(
                 liveDetections = detections, statusMessage = status,
-                totalDetectionsInSession = cur.cameraState.totalDetectionsInSession + detections.size,
-                potholesInSession = cur.cameraState.potholesInSession + p, cracksInSession = cur.cameraState.cracksInSession + (detections.size - p)
+                totalDetectionsInSession = cur.cameraState.totalDetectionsInSession + accepted.size,
+                potholesInSession = cur.cameraState.potholesInSession + p, cracksInSession = cur.cameraState.cracksInSession + (accepted.size - p)
             ))
         }
     }
@@ -147,51 +168,30 @@ class ScanViewModel(
     fun selectVideo(uri: Uri?) = _uiState.update { cur ->
         cur.copy(videoState = VideoScanUiState(selectedVideoUri = uri, isPlaying = uri != null, statusMessage = if (uri != null) "Video playback active." else "No video selected."))
     }
-
     fun toggleVideoPlay() = _uiState.update { it.copy(videoState = it.videoState.copy(isPlaying = !it.videoState.isPlaying)) }
     fun seekVideo(targetMs: Long) = _uiState.update { it.copy(videoState = it.videoState.copy(currentPositionMs = targetMs, seekToTargetMs = targetMs)) }
-
-    fun stepVideo(deltaMs: Long) {
-        val target = (_uiState.value.videoState.currentPositionMs + deltaMs).coerceIn(0L, _uiState.value.videoState.durationMs)
-        seekVideo(target)
-    }
-
-    fun resetVideo() = _uiState.update {
-        it.copy(videoState = it.videoState.copy(currentPositionMs = 0L, seekToTargetMs = 0L, defectTimeline = emptyList(), liveDetections = emptyList(), cumulativePotholes = 0, cumulativeCracks = 0, totalFramesScanned = 0))
-    }
-
-    fun updatePlaybackPosition(isPlaying: Boolean, currentMs: Long, durationMs: Long) = _uiState.update {
-        it.copy(videoState = it.videoState.copy(isPlaying = isPlaying, currentPositionMs = currentMs, durationMs = durationMs))
-    }
+    fun stepVideo(deltaMs: Long) = seekVideo((_uiState.value.videoState.currentPositionMs + deltaMs).coerceIn(0L, _uiState.value.videoState.durationMs))
+    fun resetVideo() = _uiState.update { it.copy(videoState = it.videoState.copy(currentPositionMs = 0L, seekToTargetMs = 0L, defectTimeline = emptyList(), liveDetections = emptyList(), cumulativePotholes = 0, cumulativeCracks = 0, totalFramesScanned = 0)) }
+    fun updatePlaybackPosition(isPlaying: Boolean, currentMs: Long, durationMs: Long) = _uiState.update { it.copy(videoState = it.videoState.copy(isPlaying = isPlaying, currentPositionMs = currentMs, durationMs = durationMs)) }
 
     fun processAnalyzedFrame(detections: List<RoadDetection>, frameTimeMs: Long) {
         val currentTimeline = _uiState.value.videoState.defectTimeline.toMutableList()
         for (det in detections) {
             val idx = currentTimeline.indexOfFirst { r ->
                 r.classIndex == det.classIndex && abs(frameTimeMs - r.timestampMs) <= 1200L &&
-                        (GeometryUtils.calculateIoU(det.normLeft, det.normTop, det.normRight, det.normBottom, r.normLeft, r.normTop, r.normRight, r.normBottom) > 0.15f ||
-                                GeometryUtils.areCentersClose(det.normLeft, det.normTop, det.normRight, det.normBottom, r.normLeft, r.normTop, r.normRight, r.normBottom))
+                    (GeometryUtils.calculateIoU(det.normLeft, det.normTop, det.normRight, det.normBottom, r.normLeft, r.normTop, r.normRight, r.normBottom) > 0.15f ||
+                        GeometryUtils.areCentersClose(det.normLeft, det.normTop, det.normRight, det.normBottom, r.normLeft, r.normTop, r.normRight, r.normBottom))
             }
             if (idx >= 0) {
                 val existing = currentTimeline[idx]
                 if (det.confidence > existing.confidence) currentTimeline[idx] = existing.copy(confidence = det.confidence, timestampMs = frameTimeMs, timeFormatted = TimeFormatter.formatMmSs(frameTimeMs))
             } else {
-                currentTimeline.add(VideoDefectRecord(id = currentTimeline.size + 1, className = det.className, classIndex = det.classIndex, confidence = det.confidence, timestampMs = frameTimeMs, timeFormatted = TimeFormatter.formatMmSs(frameTimeMs), left = det.left, top = det.top, right = det.right, bottom = det.bottom, normLeft = det.normLeft, normTop = det.normTop, normRight = det.normRight, normBottom = det.normBottom))
+                currentTimeline.add(VideoDefectRecord(currentTimeline.size + 1, det.className, det.classIndex, det.confidence, frameTimeMs, TimeFormatter.formatMmSs(frameTimeMs), det.left, det.top, det.right, det.bottom, det.normLeft, det.normTop, det.normRight, det.normBottom))
             }
         }
         currentTimeline.sortBy { it.timestampMs }
-        val totalDefects = currentTimeline.size
-        val status = if (detections.isEmpty()) {
-            if (totalDefects == 0) "Live: No defects currently in view." else "Live: No defects in view ($totalDefects total detected)."
-        } else "Live: ${detections.size} defect(s) in view ($totalDefects total detected)."
-
-        _uiState.update { cur ->
-            cur.copy(videoState = cur.videoState.copy(
-                liveDetections = detections, defectTimeline = currentTimeline,
-                cumulativePotholes = currentTimeline.count { it.classIndex == 3 },
-                cumulativeCracks = currentTimeline.count { it.classIndex != 3 },
-                totalFramesScanned = cur.videoState.totalFramesScanned + 1, statusMessage = status
-            ))
-        }
+        val total = currentTimeline.size
+        val status = if (detections.isEmpty()) { if (total == 0) "Live: No defects currently in view." else "Live: No defects in view ($total total detected)." } else "Live: ${detections.size} defect(s) in view ($total total detected)."
+        _uiState.update { cur -> cur.copy(videoState = cur.videoState.copy(liveDetections = detections, defectTimeline = currentTimeline, cumulativePotholes = currentTimeline.count { it.classIndex == 3 }, cumulativeCracks = currentTimeline.count { it.classIndex != 3 }, totalFramesScanned = cur.videoState.totalFramesScanned + 1, statusMessage = status)) }
     }
 }

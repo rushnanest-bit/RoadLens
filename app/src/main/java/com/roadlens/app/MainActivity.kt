@@ -25,6 +25,8 @@ import com.roadlens.app.ai.OnnxYoloDetector
 import com.roadlens.app.ai.RoadDefectDetector
 import com.roadlens.app.data.local.RoadLensDatabase
 import com.roadlens.app.data.repository.RoadInspectionRepository
+import com.roadlens.app.data.storage.EvidenceStorage
+import com.roadlens.app.data.storage.LocalEvidenceStorage
 import com.roadlens.app.domain.model.DatasetLabSubMode
 import com.roadlens.app.domain.model.ScanOperationalMode
 import com.roadlens.app.domain.util.PermissionHelper
@@ -49,12 +51,14 @@ import org.maplibre.android.MapLibre
 class MainActivity : ComponentActivity() {
 
     private lateinit var yoloDetector: RoadDefectDetector
+    private lateinit var evidenceStorage: EvidenceStorage
     private lateinit var repository: RoadInspectionRepository
 
     private val scanViewModel: ScanViewModel by viewModels {
         object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = ScanViewModel(yoloDetector, repository) as T
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                ScanViewModel(yoloDetector, repository, evidenceStorage) as T
         }
     }
 
@@ -76,7 +80,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         MapLibre.getInstance(this)
         val database = RoadLensDatabase.getInstance(applicationContext)
-        repository = RoadInspectionRepository(database)
+        evidenceStorage = LocalEvidenceStorage(applicationContext)
+        repository = RoadInspectionRepository(database, evidenceStorage = evidenceStorage)
         yoloDetector = OnnxYoloDetector(applicationContext)
 
         setContent {

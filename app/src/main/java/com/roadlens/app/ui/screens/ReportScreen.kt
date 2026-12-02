@@ -57,7 +57,8 @@ fun ReportScreen(
         SessionDetailDialog(
             detail = detail,
             onDismiss = { viewModel.selectSession(null) },
-            onExportCsv = { exportSession(detail.session) }
+            onExportCsv = { exportSession(detail.session) },
+            onDeleteSession = { viewModel.deleteSession(detail.session.sessionId) }
         )
     }
 
@@ -180,6 +181,15 @@ private fun SessionCard(item: SessionReportItem, onClick: () -> Unit, onExport: 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(timeFormat.format(Date(item.session.startedAt)), fontSize = 11.sp, color = Color(0xFF9CA3AF))
                 Text("${item.totalHazards} defects (${item.potholes} potholes, ${item.cracks} cracks)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0B1F3A))
+            }
+            if (item.snapshotCount > 0) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "${item.snapshotCount} visual snapshot${if (item.snapshotCount == 1) "" else "s"} captured",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFF0EA5A4)
+                )
             }
         }
     }

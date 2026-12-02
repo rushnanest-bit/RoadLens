@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.roadlens.app.data.local.dao.DetectionEventDao
 import com.roadlens.app.data.local.dao.HazardClusterDao
 import com.roadlens.app.data.local.dao.ScanSessionDao
@@ -21,7 +23,7 @@ import com.roadlens.app.data.local.entity.ScanSessionEntity
         DetectionEventEntity::class,
         HazardClusterEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class RoadLensDatabase : RoomDatabase() {
@@ -34,13 +36,21 @@ abstract class RoadLensDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: RoadLensDatabase? = null
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE detection_events ADD COLUMN originalEvidencePath TEXT")
+            }
+        }
+
         fun getInstance(context: Context): RoadLensDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     RoadLensDatabase::class.java,
                     "roadlens.db"
-                ).fallbackToDestructiveMigration(dropAllTables = true).build()
+                )
+                    .addMigrations(MIGRATION_2_3)
+                    .build()
                 INSTANCE = instance
                 instance
             }

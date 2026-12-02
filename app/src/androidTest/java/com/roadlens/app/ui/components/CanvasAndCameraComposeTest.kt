@@ -188,4 +188,69 @@ class CanvasAndCameraComposeTest {
         assertNotNull(capturedError)
         assertTrue(capturedError is androidx.camera.core.InitializationException)
     }
+
+    @Test
+    fun testAnalyzeCameraFrameWithSnapshot_transfersIndependentUprightCopyAndRecyclesRaw() {
+        val sampleDetections = listOf(
+            RoadDetection(3, "Pothole", 0.91f, 10f, 10f, 30f, 30f, 40, 80)
+        )
+        val detWithHits = object : RoadDefectDetector {
+            override fun isModelLoaded(): Boolean = true
+            override fun detect(bitmap: Bitmap): DetectionResult = DetectionResult(bitmap, sampleDetections)
+            override fun detectOnly(bitmap: Bitmap): List<RoadDetection> = sampleDetections
+            override fun close() {}
+        }
+
+        // 1. With detections & captureSnapshot=true: snapshot is non-null, upright (40x80 for 90 deg), not recycled, and raw is recycled
+        val raw90 = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)
+        val analysisWithHit = analyzeCameraFrameWithSnapshot(raw90, 90, detWithHits, captureSnapshot = true)
+        assertNotNull(analysisWithHit)
+        assertTrue(raw90.isRecycled)
+        assertEquals(40, analysisWithHit!!.imageWidth)
+        assertEquals(80, analysisWithHit.imageHeight)
+        val snap = analysisWithHit.snapshotBitmap
+        assertNotNull(snap)
+        assertFalse(snap!!.isRecycled)
+        assertEquals(40, snap.width)
+        assertEquals(80, snap.height)
+        snap.recycle()
+
+        // 2. With empty detections: snapshotBitmap must remain null (do not save every frame)
+        val rawEmpty = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888)
+        val analysisEmpty = analyzeCameraFrameWithSnapshot(rawEmpty, 270, fakeDetector, captureSnapshot = true)
+        assertNotNull(analysisEmpty)
+        assertTrue(rawEmpty.isRecycled)
+        assertEquals(48, analysisEmpty!!.imageWidth)
+        assertEquals(64, analysisEmpty.imageHeight)
+        assertNull(analysisEmpty.snapshotBitmap)
+    }
+
+    @Test
+    fun testDrawCameraScannerDetections_withFitCenterAspectMismatch_rendersSafely() {
+        val detections = listOf(
+            RoadDetection(3, "Pothole", 0.89f, 120f, 80f, 360f, 240f, 480, 640)
+        )
+        var drew = false
+        activityRule.scenario.onActivity { activity ->
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.BLACK; textSize = 24f }
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+            activity.setContent {
+                RoadLensTheme {
+                    Canvas(modifier = Modifier.size(width = 360.dp, height = 220.dp)) {
+                        drawCameraScannerDetections(
+                            detections = detections,
+                            textPaint = textPaint,
+                            bgPaint = bgPaint,
+                            imageWidth = 480,
+                            imageHeight = 640,
+                            scaleMode = com.roadlens.app.domain.util.OverlayScaleMode.FIT_CENTER
+                        )
+                        drew = true
+                    }
+                }
+            }
+        }
+        ComposeSemanticsTestHelper.waitForIdle()
+        assertTrue(drew)
+    }
 }

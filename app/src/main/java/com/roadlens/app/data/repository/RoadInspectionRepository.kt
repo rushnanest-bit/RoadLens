@@ -5,6 +5,7 @@ import com.roadlens.app.data.local.dao.DetectionEventDao
 import com.roadlens.app.data.local.dao.ScanSessionDao
 import com.roadlens.app.data.local.entity.DetectionEventEntity
 import com.roadlens.app.data.local.entity.ScanSessionEntity
+import com.roadlens.app.data.storage.EvidenceStorage
 import com.roadlens.app.domain.model.RoadDetection
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
@@ -16,7 +17,8 @@ import java.util.UUID
 open class RoadInspectionRepository(
     database: RoadLensDatabase? = null,
     injectedSessionDao: ScanSessionDao? = null,
-    injectedEventDao: DetectionEventDao? = null
+    injectedEventDao: DetectionEventDao? = null,
+    private val evidenceStorage: EvidenceStorage? = null
 ) {
     private val sessionDao = injectedSessionDao ?: database?.scanSessionDao() ?: error("Database or DAO required")
     private val eventDao = injectedEventDao ?: database?.detectionEventDao() ?: error("Database or DAO required")
@@ -64,7 +66,8 @@ open class RoadInspectionRepository(
         lat: Double? = null,
         lon: Double? = null,
         accuracy: Float? = null,
-        evidencePath: String? = null
+        evidencePath: String? = null,
+        originalEvidencePath: String? = null
     ) {
         if (detections.isEmpty()) return
         val locationSource = if (lat != null && lon != null && (accuracy == null || accuracy <= 25f)) "GPS" else "UNLOCATED"
@@ -84,7 +87,8 @@ open class RoadInspectionRepository(
                 longitude = lon,
                 gpsAccuracyM = accuracy,
                 locationSource = locationSource,
-                evidencePath = evidencePath
+                evidencePath = evidencePath,
+                originalEvidencePath = originalEvidencePath
             )
         }
         eventDao.insertEvents(entities)
@@ -92,6 +96,15 @@ open class RoadInspectionRepository(
 
     suspend fun updateReview(eventId: Long, status: String, reviewerClass: String? = null, notes: String? = null) {
         eventDao.updateReviewStatus(eventId, status, reviewerClass, notes)
+    }
+
+    suspend fun deleteSession(sessionId: String) {
+        val sessionEvents = eventDao.getEventsForSessionOnce(sessionId)
+        val filePaths = sessionEvents.flatMap { listOfNotNull(it.evidencePath, it.originalEvidencePath) }
+        sessionDao.deleteSessionById(sessionId)
+        runCatching {
+            evidenceStorage?.deleteSessionEvidence(sessionId, filePaths)
+        }
     }
 
     fun getAllSessions(): Flow<List<ScanSessionEntity>> = sessionDao.getAllSessions()

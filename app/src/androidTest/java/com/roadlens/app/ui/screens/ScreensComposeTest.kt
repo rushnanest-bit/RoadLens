@@ -1,5 +1,6 @@
 package com.roadlens.app.ui.screens
 
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.room.Room
@@ -10,6 +11,7 @@ import com.roadlens.app.data.local.RoadLensDatabase
 import com.roadlens.app.data.local.entity.DetectionEventEntity
 import com.roadlens.app.data.local.entity.ScanSessionEntity
 import com.roadlens.app.data.repository.RoadInspectionRepository
+import com.roadlens.app.data.storage.LocalEvidenceStorage
 import com.roadlens.app.domain.model.DetectionResult
 import com.roadlens.app.domain.model.RoadDetection
 import com.roadlens.app.ui.ComposeSemanticsTestHelper
@@ -261,6 +263,77 @@ class ScreensComposeTest {
             assertTrue(capturedSubject == "RoadLens Session Report - Truck-A")
         } finally {
             db.close()
+        }
+    }
+
+    @Test
+    fun testReportScreen_displaysSnapshotCountAndDeletesSessionWithEvidenceCleanup() {
+        lateinit var db: RoadLensDatabase
+        lateinit var evidenceRoot: java.io.File
+        var sessionDir: java.io.File? = null
+
+        activityRule.scenario.onActivity { activity ->
+            evidenceRoot = java.io.File(activity.cacheDir, "report_ev_${System.nanoTime()}").apply { mkdirs() }
+            val storage = LocalEvidenceStorage(rootDir = evidenceRoot, ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined)
+            val bmp = Bitmap.createBitmap(80, 60, Bitmap.Config.ARGB_8888)
+            val det = RoadDetection(3, "Pothole", 0.90f, 10f, 10f, 50f, 50f, 80, 60)
+            val paths = runBlocking { storage.saveDetectionEvidence("rep-snap-1", bmp, listOf(det), 2000L) }
+            bmp.recycle()
+            sessionDir = java.io.File(evidenceRoot, "rep-snap-1")
+
+            db = Room.inMemoryDatabaseBuilder(activity, RoadLensDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+            runBlocking {
+                db.scanSessionDao().insertSession(
+                    ScanSessionEntity("rep-snap-1", "Rover-9", "Route 9", 1000L, 5000L, "COMPLETED")
+                )
+                db.detectionEventDao().insertEvents(
+                    listOf(
+                        DetectionEventEntity(
+                            eventId = 1L,
+                            sessionId = "rep-snap-1",
+                            capturedAt = 2000L,
+                            classId = 3,
+                            className = "Pothole",
+                            confidence = 0.90f,
+                            left = 10f,
+                            top = 10f,
+                            right = 50f,
+                            bottom = 50f,
+                            evidencePath = paths?.annotatedPath,
+                            originalEvidencePath = paths?.originalPath
+                        )
+                    )
+                )
+            }
+            val repo = RoadInspectionRepository(db, evidenceStorage = storage)
+            val reportViewModel = ReportViewModel(repo)
+
+            activity.setContent {
+                RoadLensTheme {
+                    ReportScreen(viewModel = reportViewModel)
+                }
+            }
+        }
+
+        try {
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "1 visual snapshot captured"))
+            assertTrue(sessionDir?.exists() == true)
+
+            activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Rover-9"))
+            }
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Delete Session"))
+
+            activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Delete Session"))
+            }
+            assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Rover-9"))
+            assertTrue(sessionDir?.exists() == false)
+        } finally {
+            db.close()
+            evidenceRoot.deleteRecursively()
         }
     }
 

@@ -31,16 +31,22 @@ class ReportViewModelTest {
 
     private val testDispatcher = StandardTestDispatcher()
 
-    private class FakeSessionDao(private val sessions: List<ScanSessionEntity>) : ScanSessionDao {
+    private class FakeSessionDao(sessionsList: List<ScanSessionEntity>) : ScanSessionDao {
+        private val sessionsFlow = kotlinx.coroutines.flow.MutableStateFlow(sessionsList)
+        val deletedIds = mutableListOf<String>()
         override suspend fun insertSession(session: ScanSessionEntity) = Unit
         override suspend fun updateSession(session: ScanSessionEntity) = Unit
-        override fun getAllSessions(): Flow<List<ScanSessionEntity>> = flowOf(sessions)
+        override fun getAllSessions(): Flow<List<ScanSessionEntity>> = sessionsFlow
         override suspend fun getSessionById(sessionId: String): ScanSessionEntity? =
-            sessions.firstOrNull { it.sessionId == sessionId }
-        override fun getTotalSessionsCount(): Flow<Int> = flowOf(sessions.size)
+            sessionsFlow.value.firstOrNull { it.sessionId == sessionId }
+        override fun getTotalSessionsCount(): Flow<Int> = kotlinx.coroutines.flow.MutableStateFlow(sessionsFlow.value.size)
         override suspend fun finishSession(sessionId: String, status: String, endedAt: Long) = Unit
         override suspend fun finishSessionWithLocation(sessionId: String, status: String, endedAt: Long, stopLocation: String?) = Unit
         override suspend fun updateSessionStatus(sessionId: String, status: String) = Unit
+        override suspend fun deleteSessionById(sessionId: String) {
+            deletedIds.add(sessionId)
+            sessionsFlow.value = sessionsFlow.value.filterNot { it.sessionId == sessionId }
+        }
     }
 
     private class FakeEventDao(private val events: List<DetectionEventEntity>) : DetectionEventDao {
@@ -49,6 +55,8 @@ class ReportViewModelTest {
         override suspend fun updateEvent(event: DetectionEventEntity) = Unit
         override fun getEventsForSession(sessionId: String): Flow<List<DetectionEventEntity>> =
             flowOf(events.filter { it.sessionId == sessionId })
+        override suspend fun getEventsForSessionOnce(sessionId: String): List<DetectionEventEntity> =
+            events.filter { it.sessionId == sessionId }
         override fun getAllEvents(): Flow<List<DetectionEventEntity>> = flowOf(events)
         override fun getTotalHazardsCount(): Flow<Int> = flowOf(events.size)
         override fun getPotholesCount(): Flow<Int> = flowOf(events.count { it.classId == 3 })
@@ -192,5 +200,32 @@ class ReportViewModelTest {
         assertTrue(vm.sessionReports.value.isEmpty())
         assertTrue(vm.rawSessions.value.isEmpty())
         assertTrue(vm.rawEvents.value.isEmpty())
+    }
+
+    @Test
+    fun sessionReports_countsDistinctSnapshotsAndDeleteSessionClearsDetail() = runTest {
+        val sharedFrameEvent1 = event1.copy(evidencePath = "/ev/ann_1.jpg", originalEvidencePath = "/ev/orig_1.jpg")
+        val sharedFrameEvent2 = event2.copy(evidencePath = "/ev/ann_1.jpg", originalEvidencePath = "/ev/orig_1.jpg")
+        val secondFrameEvent = event3.copy(evidencePath = null, originalEvidencePath = "/ev/orig_2.jpg")
+        val sessionDao = FakeSessionDao(listOf(sessionA, sessionB))
+        val repo = RoadInspectionRepository(
+            injectedSessionDao = sessionDao,
+            injectedEventDao = FakeEventDao(listOf(sharedFrameEvent1, sharedFrameEvent2, secondFrameEvent))
+        )
+        val vm = ReportViewModel(repo)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val reportA = vm.sessionReports.value.first { it.session.sessionId == "sess-1" }
+        assertEquals(2, reportA.snapshotCount)
+
+        vm.selectSession(sessionA)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertNotNull(vm.selectedSessionDetail.value)
+
+        vm.deleteSession("sess-1")
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf("sess-1"), sessionDao.deletedIds)
+        assertNull(vm.selectedSessionDetail.value)
+        assertEquals(1, vm.sessionReports.value.size)
     }
 }

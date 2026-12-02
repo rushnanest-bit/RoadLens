@@ -1,5 +1,6 @@
 package com.roadlens.app.ui.components
 
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
@@ -9,12 +10,19 @@ import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.roadlens.app.data.local.entity.DetectionEventEntity
 import com.roadlens.app.data.local.entity.ScanSessionEntity
+import com.roadlens.app.data.storage.LocalEvidenceStorage
+import com.roadlens.app.domain.model.RoadDetection
 import com.roadlens.app.domain.model.SessionDetailReport
 import com.roadlens.app.ui.ComposeSemanticsTestHelper
 import com.roadlens.app.ui.theme.RoadLensTheme
+import com.roadlens.app.ui.util.EvidenceImageLoader
 import com.roadlens.app.ui.viewmodel.SessionSummaryData
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import java.io.File
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -317,5 +325,92 @@ class DialogsDirectComposeTest {
         ComposeSemanticsTestHelper.waitForIdle()
         assertTrue(openedSettings)
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun testSessionDetailDialog_withEvidence_opensViewerAndTogglesAnnotatedOriginal() {
+        var rootDir: File? = null
+        var annFilePath: String? = null
+        var origFilePath: String? = null
+
+        activityRule.scenario.onActivity { activity ->
+            EvidenceImageLoader.clearCache()
+            val dir = File(activity.cacheDir, "dialog_ev_${System.nanoTime()}").apply { mkdirs() }
+            rootDir = dir
+            val storage = LocalEvidenceStorage(rootDir = dir, ioDispatcher = Dispatchers.Unconfined)
+            val bmp = Bitmap.createBitmap(120, 90, Bitmap.Config.ARGB_8888)
+            val det = RoadDetection(3, "Pothole", 0.93f, 20f, 20f, 80f, 70f, 120, 90)
+            val paths = runBlocking { storage.saveDetectionEvidence("sess-ev", bmp, listOf(det), 1700000010000L) }
+            bmp.recycle()
+            annFilePath = paths?.annotatedPath
+            origFilePath = paths?.originalPath
+
+            val session = ScanSessionEntity(
+                sessionId = "sess-ev",
+                vehicleLabel = "Patrol-22",
+                routeLabel = "Ring Road",
+                startedAt = 1700000000000L
+            )
+            val event = DetectionEventEntity(
+                eventId = 10L,
+                sessionId = "sess-ev",
+                capturedAt = 1700000010000L,
+                classId = 3,
+                className = "Pothole",
+                confidence = 0.93f,
+                left = 20f,
+                top = 20f,
+                right = 80f,
+                bottom = 70f,
+                latitude = 12.97160,
+                longitude = 77.59460,
+                evidencePath = annFilePath,
+                originalEvidencePath = origFilePath
+            )
+            activity.setContent {
+                RoadLensTheme {
+                    SessionDetailDialog(
+                        detail = SessionDetailReport(session, listOf(event)),
+                        onDismiss = {}
+                    )
+                }
+            }
+        }
+
+        try {
+            assertNotNull(annFilePath)
+            assertNotNull(origFilePath)
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "View"))
+
+            // Open EvidenceViewerDialog by clicking the detection row
+            activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Pothole"))
+            }
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Close Viewer"))
+
+            activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.hasText("Annotated"))
+                assertTrue(ComposeSemanticsTestHelper.hasText("Original"))
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Original"))
+            }
+            ComposeSemanticsTestHelper.waitForIdle()
+
+            // Delete original file & clear memory cache to verify safe fallback message on missing file
+            File(origFilePath!!).delete()
+            EvidenceImageLoader.clearCache()
+            activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Annotated"))
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Original"))
+            }
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Evidence image unavailable on device."))
+
+            activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Close Viewer"))
+            }
+            assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Close Viewer"))
+        } finally {
+            EvidenceImageLoader.clearCache()
+            rootDir?.deleteRecursively()
+        }
     }
 }

@@ -35,6 +35,7 @@ class MapViewModelTest {
         override suspend fun insertEvents(events: List<DetectionEventEntity>) = Unit
         override suspend fun updateEvent(event: DetectionEventEntity) = Unit
         override fun getEventsForSession(sessionId: String): Flow<List<DetectionEventEntity>> = flowOf(emptyList())
+        override suspend fun getEventsForSessionOnce(sessionId: String): List<DetectionEventEntity> = emptyList()
         override fun getAllEvents(): Flow<List<DetectionEventEntity>> = flowOf(events)
         override fun getTotalHazardsCount(): Flow<Int> = flowOf(events.size)
         override fun getPotholesCount(): Flow<Int> = flowOf(events.count { it.classId == 3 })
@@ -51,6 +52,7 @@ class MapViewModelTest {
         override suspend fun finishSession(sessionId: String, status: String, endedAt: Long) = Unit
         override suspend fun finishSessionWithLocation(sessionId: String, status: String, endedAt: Long, stopLocation: String?) = Unit
         override suspend fun updateSessionStatus(sessionId: String, status: String) = Unit
+        override suspend fun deleteSessionById(sessionId: String) = Unit
     }
 
     private lateinit var fakeDao: FakeEventDao
