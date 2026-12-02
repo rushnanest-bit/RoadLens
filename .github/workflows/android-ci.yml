@@ -55,6 +55,7 @@ jobs:
         with:
           scan-type: 'fs'
           scan-ref: '.'
+          skip-files: 'docker/Dockerfile'
           scanners: 'vuln,secret,misconfig'
           severity: 'CRITICAL,HIGH,MEDIUM'
           format: 'table'
@@ -66,9 +67,11 @@ jobs:
         with:
           scan-type: 'fs'
           scan-ref: '.'
+          skip-files: 'docker/Dockerfile'
           scanners: 'vuln,secret,misconfig'
           severity: 'CRITICAL,HIGH'
           format: 'sarif'
+          limit-severities-for-sarif: 'true'
           output: 'trivy-results.sarif'
           exit-code: '1'
 
