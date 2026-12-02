@@ -1,0 +1,41 @@
+# Git repository metadata
+.git/
+.gitignore
+
+# Local machine configuration and sensitive key/certificate files
+local.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+
+# Gradle caches and local IDE state
+.gradle/
+**/.gradle/
+.kotlin/
+**/.kotlin/
+.idea/
+*.iml
+
+# Build outputs and native artifacts
+build/
+**/build/
+captures/
+.externalNativeBuild/
+**/.externalNativeBuild/
+.cxx/
+**/.cxx/
+
+# OS and temporary files
+.DS_Store
+Thumbs.db
+*Week*_Report*
+RoadLens_Week*
+
+# Local security scan reports
+gitleaks-report.sarif
+trivy-report.txt
+trivy-results.sarif
+trivy-sbom-report.txt
+trivy-sbom-results.sarif
