@@ -41,7 +41,8 @@ import com.roadlens.app.ui.viewmodel.OverviewMetricsUiState
 fun HomeScreen(
     metrics: OverviewMetricsUiState,
     onStartScan: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenPendingReview: () -> Unit = {}
 ) {
     val brandNavy = Color(0xFF0B1F3A)
     val brandTeal = Color(0xFF0EA5A4)
@@ -99,7 +100,14 @@ fun HomeScreen(
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OverviewCard("Potholes", metrics.potholes.toString(), "!", Color(0xFFE11D48), Modifier.weight(1f))
-            OverviewCard("Pending review", metrics.pendingReview.toString(), "◷", brandTeal, Modifier.weight(1f))
+            OverviewCard(
+                title = "Pending review",
+                value = metrics.pendingReview.toString(),
+                icon = "◷",
+                accentColor = brandTeal,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenPendingReview
+            )
         }
 
         Spacer(Modifier.height(25.dp))

@@ -7,9 +7,11 @@ import com.roadlens.app.data.local.entity.ScanSessionEntity
 import com.roadlens.app.data.repository.RoadInspectionRepository
 import com.roadlens.app.domain.model.MapDefectFilter
 import com.roadlens.app.domain.model.MapStatusFilter
+import com.roadlens.app.domain.util.effectiveClassId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -30,17 +32,50 @@ class MapViewModelTest {
 
     private val testDispatcher = StandardTestDispatcher()
 
-    private class FakeEventDao(val events: List<DetectionEventEntity>) : DetectionEventDao {
+    private class FakeEventDao(initialEvents: List<DetectionEventEntity>) : DetectionEventDao {
+        private val eventsFlow = MutableStateFlow(initialEvents)
         override suspend fun insertEvent(event: DetectionEventEntity): Long = 1L
         override suspend fun insertEvents(events: List<DetectionEventEntity>) = Unit
         override suspend fun updateEvent(event: DetectionEventEntity) = Unit
         override fun getEventsForSession(sessionId: String): Flow<List<DetectionEventEntity>> = flowOf(emptyList())
         override suspend fun getEventsForSessionOnce(sessionId: String): List<DetectionEventEntity> = emptyList()
-        override fun getAllEvents(): Flow<List<DetectionEventEntity>> = flowOf(events)
-        override fun getTotalHazardsCount(): Flow<Int> = flowOf(events.size)
-        override fun getPotholesCount(): Flow<Int> = flowOf(events.count { it.classId == 3 })
-        override fun getPendingReviewCount(): Flow<Int> = flowOf(events.count { it.reviewStatus == "PENDING" })
+        override fun getAllEvents(): Flow<List<DetectionEventEntity>> = eventsFlow
+        override fun getEventsByReviewStatusRaw(status: String): Flow<List<DetectionEventEntity>> =
+            flowOf(eventsFlow.value.filter { it.reviewStatus == status })
+        override fun getEventByIdFlow(eventId: Long): Flow<DetectionEventEntity?> =
+            flowOf(eventsFlow.value.firstOrNull { it.eventId == eventId })
+        override suspend fun getEventById(eventId: Long): DetectionEventEntity? =
+            eventsFlow.value.firstOrNull { it.eventId == eventId }
+        override fun getTotalHazardsCount(): Flow<Int> = flowOf(eventsFlow.value.size)
+        override fun getPotholesCount(): Flow<Int> = flowOf(eventsFlow.value.count { it.effectiveClassId == 3 })
+        override fun getPendingReviewCount(): Flow<Int> = flowOf(eventsFlow.value.count { it.reviewStatus == "PENDING" })
         override suspend fun updateReviewStatus(eventId: Long, status: String, reviewerClass: String?, notes: String?) = Unit
+        override suspend fun updateReviewDetails(
+            eventId: Long,
+            status: String,
+            finalClassId: Int?,
+            reviewerClass: String?,
+            notes: String?,
+            reviewedAt: Long
+        ) {
+            eventsFlow.value = eventsFlow.value.map {
+                if (it.eventId == eventId) {
+                    it.copy(
+                        reviewStatus = status,
+                        finalClassId = finalClassId,
+                        reviewerClass = reviewerClass,
+                        notes = notes,
+                        reviewedAt = reviewedAt
+                    )
+                } else it
+            }
+        }
+        override suspend fun updateSeverity(eventId: Long, severity: String?, reviewedAt: Long) {
+            eventsFlow.value = eventsFlow.value.map {
+                if (it.eventId == eventId) it.copy(severity = severity, reviewedAt = reviewedAt) else it
+            }
+        }
+        override suspend fun deleteEventById(eventId: Long) = Unit
     }
 
     private class FakeSessionDao : ScanSessionDao {
@@ -176,5 +211,57 @@ class MapViewModelTest {
         viewModel.updateReview(999L, "DISMISSED")
         testDispatcher.scheduler.advanceUntilIdle()
         assertEquals("CONFIRMED", viewModel.selectedHazard.value?.reviewStatus)
+    }
+
+    @Test
+    fun setDefectFilter_usesEffectiveClassificationForRelabelledEvents_andKeepsUnlocatedExcluded() = runTest {
+        val relabelledEvents = listOf(
+            sampleEvents[0].copy(eventId = 10, classId = 3, className = "Pothole (D40)", finalClassId = 2, reviewerClass = "Alligator Crack (D20)"),
+            sampleEvents[1].copy(eventId = 11, classId = 0, className = "Longitudinal Crack (D00)", finalClassId = 3, reviewerClass = "Pothole (D40)"),
+            sampleEvents[2].copy(eventId = 12, classId = 0, finalClassId = 3, reviewerClass = "Pothole (D40)", locationSource = "UNLOCATED")
+        )
+        val vm = MapViewModel(RoadInspectionRepository(injectedEventDao = FakeEventDao(relabelledEvents), injectedSessionDao = FakeSessionDao()))
+        vm.setDefectFilter(MapDefectFilter.POTHOLES)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf(11L), vm.hazards.value.map { it.eventId })
+
+        vm.setDefectFilter(MapDefectFilter.ALLIGATOR)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf(10L), vm.hazards.value.map { it.eventId })
+
+        vm.setDefectFilter(MapDefectFilter.LONGITUDINAL)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertTrue(vm.hazards.value.isEmpty())
+    }
+
+    @Test
+    fun selectedHazard_synchronizesWithRelabelStatusAndIgnoresUnrelatedUpdates() = runTest {
+        val repo = RoadInspectionRepository(injectedEventDao = fakeDao, injectedSessionDao = FakeSessionDao())
+        val vm = MapViewModel(repo)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        vm.selectHazard(sampleEvents[0])
+        assertEquals(3, vm.selectedHazard.value?.classId)
+        assertEquals("PENDING", vm.selectedHazard.value?.reviewStatus)
+
+        // Relabelling selected event from another screen updates selectedHazard
+        repo.updateReview(1L, status = "CONFIRMED", reviewerClass = "Alligator Crack (D20)", finalClassId = 2, reviewedAt = 5000L)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(2, vm.selectedHazard.value?.finalClassId)
+        assertEquals("Alligator Crack (D20)", vm.selectedHazard.value?.reviewerClass)
+        assertEquals("CONFIRMED", vm.selectedHazard.value?.reviewStatus)
+
+        // Unrelated event update does not alter selectedHazard
+        repo.updateReview(2L, status = "DISMISSED", reviewerClass = "Pothole (D40)", finalClassId = 3, reviewedAt = 6000L)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(1L, vm.selectedHazard.value?.eventId)
+        assertEquals(2, vm.selectedHazard.value?.finalClassId)
+        assertEquals("CONFIRMED", vm.selectedHazard.value?.reviewStatus)
+
+        // Direct status change on selected event via another screen reflects immediately too
+        repo.updateReview(1L, status = "PENDING", reviewedAt = 7000L)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals("PENDING", vm.selectedHazard.value?.reviewStatus)
+        assertEquals(2, vm.selectedHazard.value?.finalClassId)
     }
 }

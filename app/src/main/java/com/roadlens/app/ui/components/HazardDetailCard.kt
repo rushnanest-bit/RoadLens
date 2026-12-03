@@ -19,6 +19,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.roadlens.app.data.local.entity.DetectionEventEntity
+import com.roadlens.app.domain.util.effectiveClassId
+import com.roadlens.app.domain.util.effectiveClassName
 import com.roadlens.app.ui.util.rememberEvidenceImage
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -40,7 +42,7 @@ fun HazardDetailCard(
     val textPrimary = Color(0xFF1F2937)
     val textSecondary = Color(0xFF6B7280)
 
-    val categoryColor = when (hazard.classId) {
+    val categoryColor = when (hazard.effectiveClassId) {
         3 -> Color(0xFFF59E0B) // Pothole - Amber
         in 0..2 -> Color(0xFFEF4444) // Cracks - Red
         else -> Color(0xFF8B5CF6) // Other - Purple
@@ -80,7 +82,7 @@ fun HazardDetailCard(
             imageBitmap?.let { bmp ->
                 Image(
                     bitmap = bmp,
-                    contentDescription = hazard.className,
+                    contentDescription = hazard.effectiveClassName,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxWidth().height(140.dp).clip(RoundedCornerShape(14.dp))
                 )
@@ -95,7 +97,7 @@ fun HazardDetailCard(
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(categoryColor))
                     Spacer(Modifier.width(8.dp))
-                    Text(hazard.className, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = textPrimary)
+                    Text(hazard.effectiveClassName, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = textPrimary)
                 }
                 Surface(color = statusColor.copy(alpha = 0.12f), shape = RoundedCornerShape(8.dp)) {
                     Text(

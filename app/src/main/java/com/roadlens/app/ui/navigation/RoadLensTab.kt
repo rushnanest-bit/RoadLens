@@ -13,5 +13,6 @@ enum class RoadLensTab(
     HOME(title = "Home", symbol = "⌂"),
     SCAN(title = "Scan", symbol = "⌕"),
     MAP(title = "Map", symbol = "◈"),
-    REPORT(title = "Report", symbol = "▤")
+    REPORT(title = "Report", symbol = "▤"),
+    REVIEW(title = "Review", symbol = "✓")
 }

@@ -9,6 +9,7 @@ import com.roadlens.app.data.local.entity.ScanSessionEntity
 import com.roadlens.app.data.repository.RoadInspectionRepository
 import com.roadlens.app.domain.model.DetectionResult
 import com.roadlens.app.domain.model.RoadDetection
+import com.roadlens.app.domain.util.effectiveClassId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -56,10 +57,26 @@ class ScanViewModelRepositoryTest {
         override fun getEventsForSession(sessionId: String): Flow<List<DetectionEventEntity>> = flowOf(list)
         override suspend fun getEventsForSessionOnce(sessionId: String): List<DetectionEventEntity> = list
         override fun getAllEvents(): Flow<List<DetectionEventEntity>> = flowOf(list)
+        override fun getEventsByReviewStatusRaw(status: String): Flow<List<DetectionEventEntity>> =
+            flowOf(list.filter { it.reviewStatus == status })
+        override fun getEventByIdFlow(eventId: Long): Flow<DetectionEventEntity?> =
+            flowOf(list.firstOrNull { it.eventId == eventId })
+        override suspend fun getEventById(eventId: Long): DetectionEventEntity? =
+            list.firstOrNull { it.eventId == eventId }
         override fun getTotalHazardsCount(): Flow<Int> = flowOf(list.count { it.reviewStatus != "DISMISSED" })
-        override fun getPotholesCount(): Flow<Int> = flowOf(list.count { it.classId == 3 && it.reviewStatus != "DISMISSED" })
+        override fun getPotholesCount(): Flow<Int> = flowOf(list.count { it.effectiveClassId == 3 && it.reviewStatus != "DISMISSED" })
         override fun getPendingReviewCount(): Flow<Int> = flowOf(list.count { it.reviewStatus == "PENDING" })
         override suspend fun updateReviewStatus(eventId: Long, status: String, reviewerClass: String?, notes: String?) = Unit
+        override suspend fun updateReviewDetails(
+            eventId: Long,
+            status: String,
+            finalClassId: Int?,
+            reviewerClass: String?,
+            notes: String?,
+            reviewedAt: Long
+        ) = Unit
+        override suspend fun updateSeverity(eventId: Long, severity: String?, reviewedAt: Long) = Unit
+        override suspend fun deleteEventById(eventId: Long) = Unit
     }
 
     @Before
@@ -97,5 +114,37 @@ class ScanViewModelRepositoryTest {
         assertEquals(1, vm.uiState.value.cameraState.recentSessions.size)
         assertEquals(1, vm.uiState.value.cameraState.lastSessionHazards)
         assertEquals(1, vm.uiState.value.cameraState.lastSessionPotholes)
+    }
+
+    @Test
+    fun init_withRelabelledDetections_updatesDashboardAndLastSessionStats() = runTest {
+        val session = ScanSessionEntity(sessionId = "s2", vehicleLabel = "V2", routeLabel = "R2", startedAt = 200L)
+        val crackRelabelledToPothole = DetectionEventEntity(
+            eventId = 10, sessionId = "s2", capturedAt = 210L, classId = 0, className = "Longitudinal Crack (D00)",
+            confidence = 0.81f, left = 0f, top = 0f, right = 10f, bottom = 10f,
+            reviewStatus = "CONFIRMED", finalClassId = 3, reviewerClass = "Pothole (D40)"
+        )
+        val potholeRelabelledToCrack = DetectionEventEntity(
+            eventId = 11, sessionId = "s2", capturedAt = 220L, classId = 3, className = "Pothole (D40)",
+            confidence = 0.88f, left = 0f, top = 0f, right = 10f, bottom = 10f,
+            reviewStatus = "CONFIRMED", finalClassId = 2, reviewerClass = "Alligator Crack (D20)"
+        )
+        val unreviewedCrack = DetectionEventEntity(
+            eventId = 12, sessionId = "s2", capturedAt = 230L, classId = 1, className = "Transverse Crack (D10)",
+            confidence = 0.77f, left = 0f, top = 0f, right = 10f, bottom = 10f, reviewStatus = "PENDING"
+        )
+        val repo = RoadInspectionRepository(
+            injectedSessionDao = SimpleSessionDao(listOf(session)),
+            injectedEventDao = SimpleEventDao(listOf(crackRelabelledToPothole, potholeRelabelledToCrack, unreviewedCrack))
+        )
+
+        val vm = ScanViewModel(StubDetector(), repo)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(3, vm.uiState.value.metricsState.roadHazards)
+        assertEquals(1, vm.uiState.value.metricsState.potholes)
+        assertEquals(3, vm.uiState.value.cameraState.lastSessionHazards)
+        assertEquals(1, vm.uiState.value.cameraState.lastSessionPotholes)
+        assertEquals(2, vm.uiState.value.cameraState.lastSessionCracks)
     }
 }

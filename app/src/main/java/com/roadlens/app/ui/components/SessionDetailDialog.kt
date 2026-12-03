@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.roadlens.app.data.local.entity.DetectionEventEntity
 import com.roadlens.app.domain.model.SessionDetailReport
+import com.roadlens.app.domain.util.effectiveClassId
+import com.roadlens.app.domain.util.effectiveClassName
 import com.roadlens.app.ui.util.rememberEvidenceImage
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -40,7 +42,19 @@ fun SessionDetailDialog(
     var inspectedEvent by remember { mutableStateOf<DetectionEventEntity?>(null) }
 
     inspectedEvent?.let { ev ->
-        EvidenceViewerDialog(event = ev, onDismiss = { inspectedEvent = null })
+        val siblings = remember(ev, detail.events) {
+            detail.events.filter { other ->
+                other.eventId != ev.eventId && (
+                    (!ev.originalEvidencePath.isNullOrBlank() && other.originalEvidencePath == ev.originalEvidencePath) ||
+                        (!ev.evidencePath.isNullOrBlank() && other.evidencePath == ev.evidencePath)
+                    )
+            }
+        }
+        EvidenceViewerDialog(
+            event = ev,
+            onDismiss = { inspectedEvent = null },
+            relatedEvents = siblings
+        )
     }
 
     AlertDialog(
@@ -83,8 +97,8 @@ fun SessionDetailDialog(
                 } else {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(detail.events, key = { it.eventId }) { ev ->
-                            val chipColor = if (ev.classId == 3) Color(0xFFFEE2E2) else Color(0xFFFEF3C7)
-                            val textColor = if (ev.classId == 3) Color(0xFF991B1B) else Color(0xFF92400E)
+                            val chipColor = if (ev.effectiveClassId == 3) Color(0xFFFEE2E2) else Color(0xFFFEF3C7)
+                            val textColor = if (ev.effectiveClassId == 3) Color(0xFF991B1B) else Color(0xFF92400E)
                             val thumbPath = ev.evidencePath ?: ev.originalEvidencePath
                             val thumbBitmap by rememberEvidenceImage(thumbPath, maxDimensionPx = 160)
 
@@ -104,7 +118,7 @@ fun SessionDetailDialog(
                                     ) {
                                         val bmp = thumbBitmap
                                         if (bmp != null) {
-                                            Image(bmp, contentDescription = ev.className, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                            Image(bmp, contentDescription = ev.effectiveClassName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                         } else {
                                             Text("Photo", fontSize = 9.sp, color = Color(0xFF64748B))
                                         }
@@ -113,7 +127,7 @@ fun SessionDetailDialog(
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Surface(color = chipColor, shape = RoundedCornerShape(4.dp)) {
-                                        Text(ev.className, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textColor)
+                                        Text(ev.effectiveClassName, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = textColor)
                                     }
                                     val lat = ev.latitude?.let { String.format(Locale.US, "%.5f", it) } ?: "N/A"
                                     val lon = ev.longitude?.let { String.format(Locale.US, "%.5f", it) } ?: "N/A"

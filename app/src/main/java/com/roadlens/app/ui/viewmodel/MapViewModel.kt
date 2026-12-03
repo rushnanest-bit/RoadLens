@@ -6,12 +6,16 @@ import com.roadlens.app.data.local.entity.DetectionEventEntity
 import com.roadlens.app.data.repository.RoadInspectionRepository
 import com.roadlens.app.domain.model.MapDefectFilter
 import com.roadlens.app.domain.model.MapStatusFilter
+import com.roadlens.app.domain.model.ReviewStatus
+import com.roadlens.app.domain.util.effectiveClassId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -32,6 +36,24 @@ class MapViewModel(
     private val _selectedHazard = MutableStateFlow<DetectionEventEntity?>(null)
     val selectedHazard: StateFlow<DetectionEventEntity?> = _selectedHazard.asStateFlow()
 
+    private var latestEvents: List<DetectionEventEntity> = emptyList()
+    private val pendingOptimisticStatuses = mutableMapOf<Long, String>()
+
+    init {
+        viewModelScope.launch {
+            repository.getAllEvents().collect { allEvents ->
+                latestEvents = allEvents
+                _selectedHazard.update { selected ->
+                    selected?.let { current ->
+                        val latest = allEvents.firstOrNull { it.eventId == current.eventId } ?: current
+                        val optimisticStatus = pendingOptimisticStatuses[current.eventId]
+                        if (optimisticStatus != null) latest.copy(reviewStatus = optimisticStatus) else latest
+                    }
+                }
+            }
+        }
+    }
+
     val hazards: StateFlow<List<DetectionEventEntity>> = combine(
         repository.getAllEvents(),
         _defectFilter,
@@ -43,11 +65,11 @@ class MapViewModel(
         locatedEvents.filter { event ->
             val matchesDefect = when (currentDefect) {
                 MapDefectFilter.ALL -> true
-                MapDefectFilter.POTHOLES -> event.classId == 3
-                MapDefectFilter.CRACKS_ALL -> event.classId in listOf(0, 1, 2)
-                MapDefectFilter.ALLIGATOR -> event.classId == 2
-                MapDefectFilter.LONGITUDINAL -> event.classId == 0
-                MapDefectFilter.TRANSVERSE -> event.classId == 1
+                MapDefectFilter.POTHOLES -> event.effectiveClassId == 3
+                MapDefectFilter.CRACKS_ALL -> event.effectiveClassId in listOf(0, 1, 2)
+                MapDefectFilter.ALLIGATOR -> event.effectiveClassId == 2
+                MapDefectFilter.LONGITUDINAL -> event.effectiveClassId == 0
+                MapDefectFilter.TRANSVERSE -> event.effectiveClassId == 1
             }
             val matchesStatus = when (currentStatus) {
                 MapStatusFilter.ALL -> true
@@ -72,14 +94,40 @@ class MapViewModel(
     }
 
     fun selectHazard(hazard: DetectionEventEntity?) {
-        _selectedHazard.value = hazard
+        _selectedHazard.value = hazard?.let { target ->
+            val latest = latestEvents.firstOrNull { it.eventId == target.eventId } ?: target
+            val optimisticStatus = pendingOptimisticStatuses[target.eventId]
+            if (optimisticStatus != null) latest.copy(reviewStatus = optimisticStatus) else latest
+        }
     }
 
     fun updateReview(eventId: Long, status: String) {
+        val normalizedStatus = ReviewStatus.fromDbValue(status)?.name ?: return
+        val previousSelected = _selectedHazard.value?.takeIf { it.eventId == eventId }
+        pendingOptimisticStatuses[eventId] = normalizedStatus
+        _selectedHazard.update { current ->
+            if (current?.eventId == eventId) current.copy(reviewStatus = normalizedStatus) else current
+        }
         viewModelScope.launch {
-            repository.updateReview(eventId, status)
-            _selectedHazard.value = _selectedHazard.value?.let {
-                if (it.eventId == eventId) it.copy(reviewStatus = status) else it
+            val succeeded = try {
+                repository.updateReview(eventId, normalizedStatus)
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            } finally {
+                pendingOptimisticStatuses.remove(eventId)
+            }
+            val latest = latestEvents.firstOrNull { it.eventId == eventId }
+            _selectedHazard.update { current ->
+                if (current?.eventId != eventId) {
+                    current
+                } else if (succeeded) {
+                    latest ?: current.copy(reviewStatus = normalizedStatus)
+                } else {
+                    latest ?: previousSelected ?: current
+                }
             }
         }
     }

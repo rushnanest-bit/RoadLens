@@ -1,5 +1,6 @@
 package com.roadlens.app.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -8,6 +9,7 @@ import androidx.room.PrimaryKey
 /**
  * Represents an individual road distress observation event.
  * Contains bounding box geometry, GPS metadata, and human review state per Project Spec 7.2.
+ * Original AI fields (classId, className, confidence) remain immutable after capture.
  * Strictly under 200 lines per project engineering rules.
  */
 @Entity(
@@ -23,7 +25,8 @@ import androidx.room.PrimaryKey
     indices = [
         Index("sessionId"),
         Index("classId"),
-        Index("reviewStatus")
+        Index("reviewStatus"),
+        Index("clusterId")
     ]
 )
 data class DetectionEventEntity(
@@ -46,5 +49,15 @@ data class DetectionEventEntity(
     val reviewStatus: String = "PENDING", // PENDING, CONFIRMED, DISMISSED
     val reviewerClass: String? = null,
     val notes: String? = null,
-    val originalEvidencePath: String? = null
+    val originalEvidencePath: String? = null,
+    val finalClassId: Int? = null,
+    val reviewedAt: Long? = null,
+    @ColumnInfo(defaultValue = "1")
+    val observationCount: Int = 1,
+    @ColumnInfo(defaultValue = "0")
+    val imageWidth: Int = 0,
+    @ColumnInfo(defaultValue = "0")
+    val imageHeight: Int = 0,
+    val clusterId: Long? = null,
+    val severity: String? = null // LOW, MEDIUM, HIGH, CRITICAL
 )

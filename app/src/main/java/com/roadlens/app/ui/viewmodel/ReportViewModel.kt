@@ -8,6 +8,7 @@ import com.roadlens.app.data.repository.RoadInspectionRepository
 import com.roadlens.app.domain.model.SessionDetailReport
 import com.roadlens.app.domain.model.SessionReportItem
 import com.roadlens.app.domain.util.ReportExportHelper
+import com.roadlens.app.domain.util.effectiveClassId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -37,7 +38,7 @@ class ReportViewModel(
     }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     val totalActivePotholes: StateFlow<Int> = rawEvents.map { events ->
-        events.count { it.classId == 3 && it.reviewStatus != "DISMISSED" }
+        events.count { it.effectiveClassId == 3 && it.reviewStatus != "DISMISSED" }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     val selectedSessionDetail: StateFlow<SessionDetailReport?> = combine(
@@ -62,8 +63,8 @@ class ReportViewModel(
         sessions.map { session ->
             val sessionEvents = eventsBySession[session.sessionId] ?: emptyList()
             val activeEvents = sessionEvents.filter { it.reviewStatus != "DISMISSED" }
-            val potholes = activeEvents.count { it.classId == 3 }
-            val cracks = activeEvents.count { it.classId in listOf(0, 1, 2) }
+            val potholes = activeEvents.count { it.effectiveClassId == 3 }
+            val cracks = activeEvents.count { it.effectiveClassId in listOf(0, 1, 2) }
             val other = activeEvents.size - (potholes + cracks)
             val snapshots = activeEvents.mapNotNull { it.evidencePath ?: it.originalEvidencePath }.distinct().size
             SessionReportItem(

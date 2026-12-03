@@ -40,8 +40,8 @@ class ReportExportHelperTest {
 
     private val expectedHeader =
         "Event ID,Session ID,Vehicle,Route,Timestamp,Hazard Type,Confidence,Latitude,Longitude," +
-            "GPS Accuracy (m),Location Source,Review Status,Reviewer Class,Notes," +
-            "BBox Left,BBox Top,BBox Right,BBox Bottom,Evidence Path,Original Evidence Path"
+            "GPS Accuracy (m),Location Source,Review Status,Reviewer Class,Original Class ID,Final Class ID," +
+            "Final Classification,Notes,BBox Left,BBox Top,BBox Right,BBox Bottom,Evidence Path,Original Evidence Path"
 
     @Test
     fun generateCsv_withValidSessionAndEvent_formatsAllFieldsCorrectly() {
@@ -59,7 +59,33 @@ class ReportExportHelperTest {
 
         val row = lines[1].trim()
         assertTrue(row.startsWith("101,sess-01,\"PATROL-07\",Main Expressway,"))
-        assertTrue(row.contains("\"Pothole (D40)\",0.89,12.9716,77.5946,4.5,GPS,CONFIRMED,Pothole (D40),Deep edge break,10.0,20.0,50.0,60.0,/ev/ann_1.jpg,/ev/orig_1.jpg"))
+        assertTrue(row.contains("\"Pothole (D40)\",0.89,12.9716,77.5946,4.5,GPS,CONFIRMED,Pothole (D40),3,3,\"Pothole (D40)\",Deep edge break,10.0,20.0,50.0,60.0,/ev/ann_1.jpg,/ev/orig_1.jpg"))
+    }
+
+    @Test
+    fun generateCsv_withRelabelledAndUnreviewedEvents_exportsOriginalAndFinalClassifications() {
+        val relabelled = sampleEvent.copy(
+            eventId = 103,
+            classId = 0,
+            className = "Longitudinal Crack (D00)",
+            finalClassId = 3,
+            reviewerClass = "Pothole, \"Severe\"",
+            reviewStatus = "CONFIRMED"
+        )
+        val unreviewed = sampleEvent.copy(
+            eventId = 104,
+            classId = 2,
+            className = "Alligator Crack (D20)",
+            finalClassId = null,
+            reviewerClass = null,
+            reviewStatus = "PENDING"
+        )
+        val csv = ReportExportHelper.generateCsv(listOf(sampleSession), listOf(relabelled, unreviewed))
+        val lines = csv.trim().split("\n")
+
+        assertEquals(3, lines.size)
+        assertTrue(lines[1].contains("\"Longitudinal Crack (D00)\",0.89,12.9716,77.5946,4.5,GPS,CONFIRMED,\"Pothole, \"\"Severe\"\"\",0,3,\"Pothole, \"\"Severe\"\"\","))
+        assertTrue(lines[2].contains("\"Alligator Crack (D20)\",0.89,12.9716,77.5946,4.5,GPS,PENDING,,2,2,\"Alligator Crack (D20)\","))
     }
 
     @Test

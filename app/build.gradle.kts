@@ -6,6 +6,13 @@ plugins {
     id("jacoco")
 }
 
+class RoomSchemaArgProvider(
+    @get:org.gradle.api.tasks.OutputDirectory
+    val schemaDir: File
+) : org.gradle.process.CommandLineArgumentProvider {
+    override fun asArguments(): Iterable<String> = listOf("room.schemaLocation=${schemaDir.path}")
+}
+
 android {
     namespace = "com.roadlens.app"
     compileSdk {
@@ -18,6 +25,7 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
+        buildConfigField("String", "MODEL_VERSION", "\"yolo11n-v1.0\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -56,7 +64,12 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
+}
+
+ksp {
+    arg(RoomSchemaArgProvider(File(projectDir, "schemas")))
 }
 
 dependencies {

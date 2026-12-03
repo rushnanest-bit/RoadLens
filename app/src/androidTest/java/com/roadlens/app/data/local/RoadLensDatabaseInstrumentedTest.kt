@@ -163,6 +163,35 @@ class RoadLensDatabaseInstrumentedTest {
     }
 
     @Test
+    fun testGetPotholesCount_usesEffectiveClassificationAndExcludesDismissed() = runBlocking {
+        val session = ScanSessionEntity("session-eff", "Vehicle E", "Route E", 4000L, sourceMode = "CAMERA")
+        sessionDao.insertSession(session)
+
+        val crackId = detectionDao.insertEvent(
+            DetectionEventEntity(sessionId = "session-eff", capturedAt = 4100L, classId = 0, className = "Longitudinal Crack (D00)", confidence = 0.85f, left = 0f, top = 0f, right = 10f, bottom = 10f)
+        )
+        val potholeId = detectionDao.insertEvent(
+            DetectionEventEntity(sessionId = "session-eff", capturedAt = 4200L, classId = 3, className = "Pothole (D40)", confidence = 0.90f, left = 0f, top = 0f, right = 10f, bottom = 10f)
+        )
+        assertEquals(1, detectionDao.getPotholesCount().first())
+
+        // Relabel crack -> Pothole (3) => count becomes 2
+        detectionDao.updateReviewDetails(crackId, "CONFIRMED", 3, "Pothole (D40)", null, 5000L)
+        assertEquals(2, detectionDao.getPotholesCount().first())
+
+        // Relabel original pothole -> Alligator Crack (2) => count becomes 1
+        detectionDao.updateReviewDetails(potholeId, "CONFIRMED", 2, "Alligator Crack (D20)", null, 5100L)
+        assertEquals(1, detectionDao.getPotholesCount().first())
+
+        // Dismiss relabelled pothole => count becomes 0, while raw AI fields remain intact
+        detectionDao.updateReviewDetails(crackId, "DISMISSED", 3, "Pothole (D40)", "False alarm", 5200L)
+        assertEquals(0, detectionDao.getPotholesCount().first())
+        val storedCrack = detectionDao.getEventById(crackId)!!
+        assertEquals(0, storedCrack.classId)
+        assertEquals("Longitudinal Crack (D00)", storedCrack.className)
+    }
+
+    @Test
     fun testEmptyCountsAndDaoEdgeCases() = runBlocking {
         assertEquals(0, detectionDao.getTotalHazardsCount().first())
         assertEquals(0, detectionDao.getPotholesCount().first())
@@ -208,7 +237,7 @@ class RoadLensDatabaseInstrumentedTest {
         helperFactory.create(config).writableDatabase.close()
 
         val migratedDb = Room.databaseBuilder(context, RoadLensDatabase::class.java, dbName)
-            .addMigrations(RoadLensDatabase.MIGRATION_2_3)
+            .addMigrations(RoadLensDatabase.MIGRATION_2_3, RoadLensDatabase.MIGRATION_3_4, RoadLensDatabase.MIGRATION_4_5)
             .allowMainThreadQueries()
             .build()
         try {
@@ -219,6 +248,7 @@ class RoadLensDatabaseInstrumentedTest {
             assertEquals(1, events.size)
             assertEquals("/old/ann.jpg", events[0].evidencePath)
             assertNull(events[0].originalEvidencePath)
+            assertNull(events[0].severity)
 
             // Deleting session cascades to detection_events
             migratedDb.scanSessionDao().deleteSessionById("v2-sess")

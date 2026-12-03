@@ -21,6 +21,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.roadlens.app.data.location.LocationTracker
+import com.roadlens.app.domain.util.effectiveClassId
+import com.roadlens.app.domain.util.effectiveClassName
 import com.roadlens.app.ui.components.HazardDetailCard
 import com.roadlens.app.ui.components.MapTopFilterBar
 import com.roadlens.app.ui.viewmodel.MapViewModel
@@ -101,8 +103,8 @@ fun HazardMapScreen(
             val lat = h.latitude ?: return@forEach
             val lon = h.longitude ?: return@forEach
             map.addMarker(
-                MarkerOptions().position(LatLng(lat, lon)).icon(HazardMapIconHelper.getIconForClass(context, h.classId))
-                    .title("${h.className} (#${h.eventId})").snippet("${(h.confidence * 100).toInt()}% • ${h.reviewStatus}")
+                MarkerOptions().position(LatLng(lat, lon)).icon(HazardMapIconHelper.getIconForClass(context, h.effectiveClassId))
+                    .title("${h.effectiveClassName} (#${h.eventId})").snippet("${(h.confidence * 100).toInt()}% • ${h.reviewStatus}")
             )
         }
         userLocation?.let { loc ->

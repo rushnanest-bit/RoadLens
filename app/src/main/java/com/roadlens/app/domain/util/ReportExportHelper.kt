@@ -18,21 +18,17 @@ object ReportExportHelper {
 
     private const val CSV_HEADER =
         "Event ID,Session ID,Vehicle,Route,Timestamp,Hazard Type,Confidence,Latitude,Longitude," +
-            "GPS Accuracy (m),Location Source,Review Status,Reviewer Class,Notes," +
-            "BBox Left,BBox Top,BBox Right,BBox Bottom,Evidence Path,Original Evidence Path\n"
+            "GPS Accuracy (m),Location Source,Review Status,Reviewer Class,Original Class ID,Final Class ID," +
+            "Final Classification,Notes,BBox Left,BBox Top,BBox Right,BBox Bottom,Evidence Path,Original Evidence Path\n"
 
     private val dateFormatThreadLocal = object : ThreadLocal<SimpleDateFormat>() {
-        override fun initialValue(): SimpleDateFormat =
-            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
     }
 
     fun escapeCsv(value: String, alwaysQuote: Boolean = false): String {
         val escaped = value.replace("\"", "\"\"")
-        val needsQuotes = alwaysQuote ||
-            escaped.contains(',') ||
-            escaped.contains('"') ||
-            escaped.contains('\n') ||
-            escaped.contains('\r')
+        val needsQuotes = alwaysQuote || escaped.contains(',') || escaped.contains('"') ||
+            escaped.contains('\n') || escaped.contains('\r')
         return if (needsQuotes) "\"$escaped\"" else escaped
     }
 
@@ -42,26 +38,24 @@ object ReportExportHelper {
         val sessionMap = sessions.associateBy { it.sessionId }
         for (event in events) {
             val session = sessionMap[event.sessionId]
-            val vehicle = session?.vehicleLabel ?: "Unknown"
-            val route = session?.routeLabel ?: "Unknown"
-            val formattedTime = formatter.format(Date(event.capturedAt))
-            val lat = event.latitude?.toString() ?: "N/A"
-            val lon = event.longitude?.toString() ?: "N/A"
             val accuracy = event.gpsAccuracyM?.let { String.format(Locale.US, "%.1f", it) } ?: "N/A"
             val row = listOf(
                 event.eventId.toString(),
                 escapeCsv(event.sessionId),
-                escapeCsv(vehicle, alwaysQuote = true),
-                escapeCsv(route),
-                escapeCsv(formattedTime, alwaysQuote = true),
+                escapeCsv(session?.vehicleLabel ?: "Unknown", alwaysQuote = true),
+                escapeCsv(session?.routeLabel ?: "Unknown"),
+                escapeCsv(formatter.format(Date(event.capturedAt)), alwaysQuote = true),
                 escapeCsv(event.className, alwaysQuote = true),
                 String.format(Locale.US, "%.2f", event.confidence),
-                lat,
-                lon,
+                event.latitude?.toString() ?: "N/A",
+                event.longitude?.toString() ?: "N/A",
                 accuracy,
                 escapeCsv(event.locationSource),
                 escapeCsv(event.reviewStatus),
                 escapeCsv(event.reviewerClass.orEmpty()),
+                event.classId.toString(),
+                event.effectiveClassId.toString(),
+                escapeCsv(event.effectiveClassName, alwaysQuote = true),
                 escapeCsv(event.notes.orEmpty()),
                 String.format(Locale.US, "%.1f", event.left),
                 String.format(Locale.US, "%.1f", event.top),
@@ -75,16 +69,12 @@ object ReportExportHelper {
         return sb.toString()
     }
 
-    fun generateSessionCsv(session: ScanSessionEntity, events: List<DetectionEventEntity>): String {
-        val sessionEvents = events.filter { it.sessionId == session.sessionId }
-        return generateCsv(listOf(session), sessionEvents)
-    }
+    fun generateSessionCsv(session: ScanSessionEntity, events: List<DetectionEventEntity>): String =
+        generateCsv(listOf(session), events.filter { it.sessionId == session.sessionId })
 
-    fun sessionFilePrefix(session: ScanSessionEntity): String =
-        "roadlens_session_${session.sessionId}"
+    fun sessionFilePrefix(session: ScanSessionEntity): String = "roadlens_session_${session.sessionId}"
 
-    fun sessionShareSubject(session: ScanSessionEntity): String =
-        "RoadLens Session Report - ${session.vehicleLabel}"
+    fun sessionShareSubject(session: ScanSessionEntity): String = "RoadLens Session Report - ${session.vehicleLabel}"
 
     fun shareCsvReport(
         context: Context,
@@ -93,18 +83,10 @@ object ReportExportHelper {
         subject: String = "RoadLens Road Inspection Report"
     ) {
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val safePrefix = fileNamePrefix
-            .replace(Regex("[^A-Za-z0-9_-]"), "_")
-            .ifBlank { "roadlens_inspection_report" }
+        val safePrefix = fileNamePrefix.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "roadlens_inspection_report" }
         val file = File(exportDir, "${safePrefix}_${System.currentTimeMillis()}.csv")
         file.writeText(csvContent)
-
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
-
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/csv"
             putExtra(Intent.EXTRA_SUBJECT, subject)

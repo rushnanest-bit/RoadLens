@@ -50,6 +50,38 @@ class ComponentsComposeTest {
     }
 
     @Test
+    fun testRoadLensBottomBar_displaysAllTabsAndSelectsReview() {
+        val selections = mutableListOf<RoadLensTab>()
+        var currentTab by mutableStateOf(RoadLensTab.HOME)
+
+        activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                RoadLensTheme {
+                    RoadLensBottomBar(
+                        selectedTab = currentTab,
+                        onTabSelected = {
+                            currentTab = it
+                            selections.add(it)
+                        }
+                    )
+                }
+            }
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Review"))
+
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.hasText("Home"))
+            assertTrue(ComposeSemanticsTestHelper.hasText("Scan"))
+            assertTrue(ComposeSemanticsTestHelper.hasText("Map"))
+            assertTrue(ComposeSemanticsTestHelper.hasText("Report"))
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Review"))
+        }
+        ComposeSemanticsTestHelper.waitForIdle()
+        assertEquals(listOf(RoadLensTab.REVIEW), selections)
+        assertEquals(RoadLensTab.REVIEW, currentTab)
+    }
+
+    @Test
     fun testStatusCard_directComposition() {
         activityRule.scenario.onActivity { activity ->
             activity.setContent {
@@ -77,6 +109,40 @@ class ComponentsComposeTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun testOverviewCard_clickableOnlyWhenCallbackProvided() {
+        var reviewClicks = 0
+        activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                RoadLensTheme {
+                    androidx.compose.foundation.layout.Column {
+                        OverviewCard(
+                            title = "Total scans",
+                            value = "12",
+                            icon = "◉",
+                            accentColor = Color(0xFF0B1F3A)
+                        )
+                        OverviewCard(
+                            title = "Pending review",
+                            value = "4",
+                            icon = "◷",
+                            accentColor = Color(0xFF0EA5A4),
+                            onClick = { reviewClicks++ }
+                        )
+                    }
+                }
+            }
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Pending review"))
+
+        activityRule.scenario.onActivity {
+            assertTrue(!ComposeSemanticsTestHelper.clickNodeWithText("Total scans"))
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Pending review"))
+        }
+        ComposeSemanticsTestHelper.waitForIdle()
+        assertEquals(1, reviewClicks)
     }
 
     @Test
@@ -138,8 +204,10 @@ class ComponentsComposeTest {
         try {
             useConfirmedDismiss = true
             currentHazard = pendingHazard.copy(
-                classId = 9,
-                className = "Road Patch",
+                classId = 3,
+                className = "Pothole",
+                finalClassId = 2,
+                reviewerClass = "Alligator Crack (Relabelled)",
                 reviewStatus = "CONFIRMED",
                 latitude = null,
                 longitude = null,
@@ -147,6 +215,7 @@ class ComponentsComposeTest {
             )
             assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "CONFIRMED"))
             activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.hasText("Alligator Crack (Relabelled)"))
                 assertTrue(ComposeSemanticsTestHelper.hasText("0.00000, 0.00000"))
                 assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Close Details"))
             }

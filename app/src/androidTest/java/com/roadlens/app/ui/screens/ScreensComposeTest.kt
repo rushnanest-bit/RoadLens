@@ -89,6 +89,38 @@ class ScreensComposeTest {
     }
 
     @Test
+    fun testHomeScreen_pendingReviewCardIsClickableAndOtherCardsRemainStatic() {
+        val metrics = OverviewMetricsUiState(
+            totalScans = 15,
+            roadHazards = 60,
+            potholes = 10,
+            pendingReview = 5
+        )
+        var pendingReviewClicks = 0
+        activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                RoadLensTheme {
+                    HomeScreen(
+                        metrics = metrics,
+                        onStartScan = {},
+                        onOpenPendingReview = { pendingReviewClicks++ }
+                    )
+                }
+            }
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Pending review"))
+
+        activityRule.scenario.onActivity {
+            assertTrue(!ComposeSemanticsTestHelper.clickNodeWithText("Total scans"))
+            assertTrue(!ComposeSemanticsTestHelper.clickNodeWithText("Road hazards"))
+            assertTrue(!ComposeSemanticsTestHelper.clickNodeWithText("Potholes"))
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Pending review"))
+        }
+        ComposeSemanticsTestHelper.waitForIdle()
+        org.junit.Assert.assertEquals(1, pendingReviewClicks)
+    }
+
+    @Test
     fun testReportScreen_directComposition() {
         activityRule.scenario.onActivity { activity ->
             val db = RoadLensDatabase.getInstance(activity)

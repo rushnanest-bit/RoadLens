@@ -5,6 +5,7 @@ import com.roadlens.app.data.local.dao.ScanSessionDao
 import com.roadlens.app.data.local.entity.DetectionEventEntity
 import com.roadlens.app.data.local.entity.ScanSessionEntity
 import com.roadlens.app.domain.model.RoadDetection
+import com.roadlens.app.domain.util.effectiveClassId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -69,14 +70,46 @@ class RoadInspectionRepositoryTest {
         override suspend fun getEventsForSessionOnce(sessionId: String): List<DetectionEventEntity> =
             events.filter { it.sessionId == sessionId }
         override fun getAllEvents(): Flow<List<DetectionEventEntity>> = kotlinx.coroutines.flow.flow { emit(events.toList()) }
+        override fun getEventsByReviewStatusRaw(status: String): Flow<List<DetectionEventEntity>> =
+            kotlinx.coroutines.flow.flow { emit(events.filter { it.reviewStatus == status }) }
+        override fun getEventByIdFlow(eventId: Long): Flow<DetectionEventEntity?> =
+            kotlinx.coroutines.flow.flow { emit(events.firstOrNull { it.eventId == eventId }) }
+        override suspend fun getEventById(eventId: Long): DetectionEventEntity? =
+            events.firstOrNull { it.eventId == eventId }
         override fun getTotalHazardsCount(): Flow<Int> =
             kotlinx.coroutines.flow.flow { emit(events.count { it.reviewStatus != "DISMISSED" }) }
         override fun getPotholesCount(): Flow<Int> =
-            kotlinx.coroutines.flow.flow { emit(events.count { it.classId == 3 && it.reviewStatus != "DISMISSED" }) }
+            kotlinx.coroutines.flow.flow { emit(events.count { it.effectiveClassId == 3 && it.reviewStatus != "DISMISSED" }) }
         override fun getPendingReviewCount(): Flow<Int> = kotlinx.coroutines.flow.flow { emit(events.count { it.reviewStatus == "PENDING" }) }
         override suspend fun updateReviewStatus(eventId: Long, status: String, reviewerClass: String?, notes: String?) {
             val idx = events.indexOfFirst { it.eventId == eventId }
             if (idx >= 0) events[idx] = events[idx].copy(reviewStatus = status, reviewerClass = reviewerClass, notes = notes)
+        }
+        override suspend fun updateReviewDetails(
+            eventId: Long,
+            status: String,
+            finalClassId: Int?,
+            reviewerClass: String?,
+            notes: String?,
+            reviewedAt: Long
+        ) {
+            val idx = events.indexOfFirst { it.eventId == eventId }
+            if (idx >= 0) {
+                events[idx] = events[idx].copy(
+                    reviewStatus = status,
+                    finalClassId = finalClassId,
+                    reviewerClass = reviewerClass,
+                    notes = notes,
+                    reviewedAt = reviewedAt
+                )
+            }
+        }
+        override suspend fun updateSeverity(eventId: Long, severity: String?, reviewedAt: Long) {
+            val idx = events.indexOfFirst { it.eventId == eventId }
+            if (idx >= 0) events[idx] = events[idx].copy(severity = severity, reviewedAt = reviewedAt)
+        }
+        override suspend fun deleteEventById(eventId: Long) {
+            events.removeAll { it.eventId == eventId }
         }
     }
 
@@ -203,6 +236,19 @@ class RoadInspectionRepositoryTest {
         assertEquals(1, repository.totalHazards.first())
         assertEquals(1, repository.totalPotholes.first())
         assertEquals(1, repository.pendingReviews.first())
+    }
+
+    @Test
+    fun totalPotholes_reflectsRelabellingWhilePreservingOriginalAiFields() = runBlocking {
+        val crack = RoadDetection(0, "Longitudinal Crack (D00)", 0.84f, 0f, 0f, 20f, 20f, 640, 480)
+        repository.recordDetections("sess-1", listOf(crack), 1000L)
+        fakeEventDao.events[0] = fakeEventDao.events[0].copy(eventId = 51L)
+        assertEquals(0, repository.totalPotholes.first())
+
+        repository.updateReview(51L, "CONFIRMED", reviewerClass = "Pothole (D40)", finalClassId = 3)
+        assertEquals(1, repository.totalPotholes.first())
+        assertEquals(0, fakeEventDao.getEventById(51L)?.classId)
+        assertEquals("Longitudinal Crack (D00)", fakeEventDao.getEventById(51L)?.className)
     }
 
     @Test(expected = IllegalStateException::class)
