@@ -110,13 +110,14 @@ class ScanViewModelEvidenceInstrumentedTest {
         val sid = awaitActiveSessionId(vm)
 
         val frame = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888)
-        vm.processCameraFrame(listOf(pothole(), crack()), 5_000L, 12.9716, 77.5946, 8f, frame)
+        vm.processCameraFrame(listOf(pothole(), crack()), 5_000L, 12.9716, 77.5946, 8f, frame, gpsTimestampMs = 4_500L)
 
         val events = awaitEvents(sid, 2)
         repeat(40) { if (!frame.isRecycled) delay(25) }
 
         assertTrue(frame.isRecycled)
         assertEquals(2, events.size)
+        assertEquals("GPS", events[0].locationSource)
         assertNotNull(events[0].evidencePath)
         assertNotNull(events[0].originalEvidencePath)
         assertEquals(events[0].evidencePath, events[1].evidencePath)

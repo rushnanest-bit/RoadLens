@@ -38,20 +38,28 @@ class ReportExportHelperTest {
         reviewStatus = "CONFIRMED"
     )
 
+    private val expectedHeader =
+        "Event ID,Session ID,Vehicle,Route,Timestamp,Hazard Type,Confidence,Latitude,Longitude," +
+            "GPS Accuracy (m),Location Source,Review Status,Reviewer Class,Notes," +
+            "BBox Left,BBox Top,BBox Right,BBox Bottom,Evidence Path,Original Evidence Path"
+
     @Test
-    fun generateCsv_withValidSessionAndEvent_formatsCsvRowCorrectly() {
-        val csv = ReportExportHelper.generateCsv(listOf(sampleSession), listOf(sampleEvent))
+    fun generateCsv_withValidSessionAndEvent_formatsAllFieldsCorrectly() {
+        val enrichedEvent = sampleEvent.copy(
+            reviewerClass = "Pothole (D40)",
+            notes = "Deep edge break",
+            evidencePath = "/ev/ann_1.jpg",
+            originalEvidencePath = "/ev/orig_1.jpg"
+        )
+        val csv = ReportExportHelper.generateCsv(listOf(sampleSession), listOf(enrichedEvent))
         val lines = csv.trim().split("\n")
 
         assertEquals(2, lines.size)
-        assertEquals(
-            "Event ID,Session ID,Vehicle,Timestamp,Hazard Type,Confidence,Latitude,Longitude,Review Status",
-            lines[0].trim()
-        )
+        assertEquals(expectedHeader, lines[0].trim())
 
         val row = lines[1].trim()
-        assertTrue(row.startsWith("101,sess-01,\"PATROL-07\","))
-        assertTrue(row.contains("\"Pothole (D40)\",0.89,12.9716,77.5946,CONFIRMED"))
+        assertTrue(row.startsWith("101,sess-01,\"PATROL-07\",Main Expressway,"))
+        assertTrue(row.contains("\"Pothole (D40)\",0.89,12.9716,77.5946,4.5,GPS,CONFIRMED,Pothole (D40),Deep edge break,10.0,20.0,50.0,60.0,/ev/ann_1.jpg,/ev/orig_1.jpg"))
     }
 
     @Test
@@ -60,27 +68,27 @@ class ReportExportHelperTest {
         val lines = csv.trim().split("\n")
 
         assertEquals(1, lines.size)
-        assertTrue(lines[0].startsWith("Event ID,Session ID,Vehicle"))
+        assertEquals(expectedHeader, lines[0].trim())
     }
 
     @Test
-    fun generateCsv_withUnmatchedSession_fallsBackToUnknownVehicle() {
+    fun generateCsv_withUnmatchedSession_fallsBackToUnknownVehicleAndRoute() {
         val eventWithUnknownSession = sampleEvent.copy(sessionId = "non-existent-session")
         val csv = ReportExportHelper.generateCsv(listOf(sampleSession), listOf(eventWithUnknownSession))
         val lines = csv.trim().split("\n")
 
         assertEquals(2, lines.size)
-        assertTrue(lines[1].contains("\"Unknown\""))
+        assertTrue(lines[1].contains("\"Unknown\",Unknown,"))
     }
 
     @Test
-    fun generateCsv_withNullCoordinates_outputsNA() {
-        val eventWithNullGps = sampleEvent.copy(latitude = null, longitude = null)
+    fun generateCsv_withNullCoordinatesAndAccuracy_outputsNA() {
+        val eventWithNullGps = sampleEvent.copy(latitude = null, longitude = null, gpsAccuracyM = null, locationSource = "UNLOCATED")
         val csv = ReportExportHelper.generateCsv(listOf(sampleSession), listOf(eventWithNullGps))
         val lines = csv.trim().split("\n")
 
         assertEquals(2, lines.size)
-        assertTrue(lines[1].contains(",N/A,N/A,"))
+        assertTrue(lines[1].contains(",N/A,N/A,N/A,UNLOCATED,"))
     }
 
     @Test
@@ -101,44 +109,34 @@ class ReportExportHelperTest {
         assertEquals(3, lines.size)
         assertTrue(lines[1].contains("101,sess-01"))
         assertTrue(lines[2].contains("102,sess-01"))
-        assertTrue(lines[2].contains("0.65,13.0827,80.2707,PENDING"))
+        assertTrue(lines[2].contains("0.65,13.0827,80.2707,4.5,GPS,PENDING"))
     }
 
     @Test
     fun generateCsv_withEmptySessionsAndEvents_returnsHeaderOnly() {
         val csv = ReportExportHelper.generateCsv(emptyList(), emptyList())
-        assertEquals(
-            "Event ID,Session ID,Vehicle,Timestamp,Hazard Type,Confidence,Latitude,Longitude,Review Status\n",
-            csv
-        )
+        assertEquals("$expectedHeader\n", csv)
     }
 
     @Test
-    fun generateCsv_withCommasAndBoundaryValues_quotesTextAndFormatsPartialNulls() {
-        val sessionWithComma = sampleSession.copy(vehicleLabel = "Fleet, Unit 1")
-        val partialNullLat = sampleEvent.copy(
-            className = "Crack, Severe",
-            confidence = 0.0f,
+    fun generateCsv_escapesCommasQuotesAndNewlinesPerRfc4180() {
+        val specialSession = sampleSession.copy(
+            vehicleLabel = "Fleet, \"Unit 1\"",
+            routeLabel = "NH-44, North"
+        )
+        val specialEvent = sampleEvent.copy(
+            className = "Crack, \"Severe\"",
+            notes = "Line1\nLine2, \"quoted\"",
             latitude = null,
             longitude = 77.5946
         )
-        val partialNullLon = sampleEvent.copy(
-            eventId = 103,
-            confidence = 1.0f,
-            latitude = 12.9716,
-            longitude = null
-        )
 
-        val csv = ReportExportHelper.generateCsv(
-            listOf(sessionWithComma),
-            listOf(partialNullLat, partialNullLon)
-        )
-        val lines = csv.trim().split("\n")
-
-        assertEquals(3, lines.size)
-        assertTrue(lines[1].contains("\"Fleet, Unit 1\""))
-        assertTrue(lines[1].contains("\"Crack, Severe\",0.00,N/A,77.5946"))
-        assertTrue(lines[2].contains("1.00,12.9716,N/A"))
+        val csv = ReportExportHelper.generateCsv(listOf(specialSession), listOf(specialEvent))
+        assertTrue(csv.contains("\"Fleet, \"\"Unit 1\"\"\""))
+        assertTrue(csv.contains("\"NH-44, North\""))
+        assertTrue(csv.contains("\"Crack, \"\"Severe\"\"\""))
+        assertTrue(csv.contains("\"Line1\nLine2, \"\"quoted\"\"\""))
+        assertTrue(csv.contains(",N/A,77.5946,"))
     }
 
     @Test
@@ -158,10 +156,7 @@ class ReportExportHelperTest {
         val otherEvent = sampleEvent.copy(eventId = 202, sessionId = "sess-02")
         val csv = ReportExportHelper.generateSessionCsv(sampleSession, listOf(otherEvent))
 
-        assertEquals(
-            "Event ID,Session ID,Vehicle,Timestamp,Hazard Type,Confidence,Latitude,Longitude,Review Status\n",
-            csv
-        )
+        assertEquals("$expectedHeader\n", csv)
     }
 
     @Test

@@ -147,11 +147,19 @@ class RoadLensDatabaseInstrumentedTest {
 
         detectionDao.updateReviewStatus(id2, "DISMISSED", null, "False positive")
         assertEquals(0, detectionDao.getPendingReviewCount().first())
+        assertEquals(1, detectionDao.getTotalHazardsCount().first())
+        assertEquals(1, detectionDao.getPotholesCount().first())
 
         val allEvents = detectionDao.getAllEvents().first()
+        assertEquals(2, allEvents.size)
         val updatedPothole = allEvents.first { it.eventId == id1 }
         assertEquals("CONFIRMED", updatedPothole.reviewStatus)
         assertEquals("Verified", updatedPothole.notes)
+
+        detectionDao.updateReviewStatus(id1, "DISMISSED", "Pothole", "Duplicate")
+        assertEquals(0, detectionDao.getTotalHazardsCount().first())
+        assertEquals(0, detectionDao.getPotholesCount().first())
+        assertEquals(2, detectionDao.getAllEvents().first().size)
     }
 
     @Test

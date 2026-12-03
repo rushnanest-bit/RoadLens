@@ -38,6 +38,8 @@ fun ReportScreen(
     val sessions by viewModel.sessionReports.collectAsState()
     val rawSessions by viewModel.rawSessions.collectAsState()
     val rawEvents by viewModel.rawEvents.collectAsState()
+    val activeHazards by viewModel.totalActiveHazards.collectAsState()
+    val activePotholes by viewModel.totalActivePotholes.collectAsState()
     val selectedDetail by viewModel.selectedSessionDetail.collectAsState()
 
     val brandNavy = Color(0xFF0B1F3A)
@@ -94,9 +96,8 @@ fun ReportScreen(
                 horizontalArrangement = Arrangement.SpaceAround
             ) {
                 ReportMetricItem("Total Drives", sessions.size.toString(), Color(0xFF0B1F3A))
-                ReportMetricItem("Logged Hazards", rawEvents.size.toString(), Color(0xFF0EA5A4))
-                val potholes = rawEvents.count { it.classId == 3 }
-                ReportMetricItem("Potholes", potholes.toString(), Color(0xFFF59E0B))
+                ReportMetricItem("Logged Hazards", activeHazards.toString(), Color(0xFF0EA5A4))
+                ReportMetricItem("Potholes", activePotholes.toString(), Color(0xFFF59E0B))
             }
         }
 

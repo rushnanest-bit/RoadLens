@@ -7,6 +7,7 @@ import com.roadlens.app.data.local.entity.DetectionEventEntity
 import com.roadlens.app.data.local.entity.ScanSessionEntity
 import com.roadlens.app.data.storage.EvidenceStorage
 import com.roadlens.app.domain.model.RoadDetection
+import com.roadlens.app.domain.util.GpsQualityHelper
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
@@ -67,10 +68,17 @@ open class RoadInspectionRepository(
         lon: Double? = null,
         accuracy: Float? = null,
         evidencePath: String? = null,
-        originalEvidencePath: String? = null
+        originalEvidencePath: String? = null,
+        gpsTimestampMs: Long? = null
     ) {
         if (detections.isEmpty()) return
-        val locationSource = if (lat != null && lon != null && (accuracy == null || accuracy <= 25f)) "GPS" else "UNLOCATED"
+        val evaluatedGps = GpsQualityHelper.evaluateFix(
+            latitude = lat,
+            longitude = lon,
+            accuracyM = accuracy,
+            fixTimestampMs = gpsTimestampMs,
+            frameTimestampMs = timestampMs
+        )
 
         val entities = detections.map { det ->
             DetectionEventEntity(
@@ -83,10 +91,10 @@ open class RoadInspectionRepository(
                 top = det.top,
                 right = det.right,
                 bottom = det.bottom,
-                latitude = lat,
-                longitude = lon,
-                gpsAccuracyM = accuracy,
-                locationSource = locationSource,
+                latitude = evaluatedGps.latitude,
+                longitude = evaluatedGps.longitude,
+                gpsAccuracyM = evaluatedGps.accuracyM,
+                locationSource = evaluatedGps.locationSource,
                 evidencePath = evidencePath,
                 originalEvidencePath = originalEvidencePath
             )

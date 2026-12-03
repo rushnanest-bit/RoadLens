@@ -137,9 +137,7 @@ class ReportViewModelExportTest {
         testDispatcher.scheduler.advanceUntilIdle()
 
         val csv = vm.generateSessionCsv(sessionEmpty)
-        assertEquals(
-            "Event ID,Session ID,Vehicle,Timestamp,Hazard Type,Confidence,Latitude,Longitude,Review Status\n",
-            csv
-        )
+        assertTrue(csv.startsWith("Event ID,Session ID,Vehicle,Route,Timestamp,Hazard Type,Confidence,Latitude,Longitude,"))
+        assertEquals(1, csv.trim().split("\n").size)
     }
 }

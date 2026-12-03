@@ -33,10 +33,10 @@ interface DetectionEventDao {
     @Query("SELECT * FROM detection_events ORDER BY capturedAt DESC")
     fun getAllEvents(): Flow<List<DetectionEventEntity>>
 
-    @Query("SELECT COUNT(*) FROM detection_events")
+    @Query("SELECT COUNT(*) FROM detection_events WHERE reviewStatus != 'DISMISSED'")
     fun getTotalHazardsCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM detection_events WHERE classId = 3")
+    @Query("SELECT COUNT(*) FROM detection_events WHERE classId = 3 AND reviewStatus != 'DISMISSED'")
     fun getPotholesCount(): Flow<Int>
 
     @Query("SELECT COUNT(*) FROM detection_events WHERE reviewStatus = 'PENDING'")

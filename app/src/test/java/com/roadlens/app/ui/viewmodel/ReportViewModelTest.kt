@@ -49,19 +49,24 @@ class ReportViewModelTest {
         }
     }
 
-    private class FakeEventDao(private val events: List<DetectionEventEntity>) : DetectionEventDao {
+    private class FakeEventDao(initialEvents: List<DetectionEventEntity>) : DetectionEventDao {
+        private val eventsFlow = kotlinx.coroutines.flow.MutableStateFlow(initialEvents)
         override suspend fun insertEvent(event: DetectionEventEntity): Long = 1L
         override suspend fun insertEvents(events: List<DetectionEventEntity>) = Unit
         override suspend fun updateEvent(event: DetectionEventEntity) = Unit
         override fun getEventsForSession(sessionId: String): Flow<List<DetectionEventEntity>> =
-            flowOf(events.filter { it.sessionId == sessionId })
+            flowOf(eventsFlow.value.filter { it.sessionId == sessionId })
         override suspend fun getEventsForSessionOnce(sessionId: String): List<DetectionEventEntity> =
-            events.filter { it.sessionId == sessionId }
-        override fun getAllEvents(): Flow<List<DetectionEventEntity>> = flowOf(events)
-        override fun getTotalHazardsCount(): Flow<Int> = flowOf(events.size)
-        override fun getPotholesCount(): Flow<Int> = flowOf(events.count { it.classId == 3 })
-        override fun getPendingReviewCount(): Flow<Int> = flowOf(events.count { it.reviewStatus == "PENDING" })
-        override suspend fun updateReviewStatus(eventId: Long, status: String, reviewerClass: String?, notes: String?) = Unit
+            eventsFlow.value.filter { it.sessionId == sessionId }
+        override fun getAllEvents(): Flow<List<DetectionEventEntity>> = eventsFlow
+        override fun getTotalHazardsCount(): Flow<Int> = flowOf(eventsFlow.value.count { it.reviewStatus != "DISMISSED" })
+        override fun getPotholesCount(): Flow<Int> = flowOf(eventsFlow.value.count { it.classId == 3 && it.reviewStatus != "DISMISSED" })
+        override fun getPendingReviewCount(): Flow<Int> = flowOf(eventsFlow.value.count { it.reviewStatus == "PENDING" })
+        override suspend fun updateReviewStatus(eventId: Long, status: String, reviewerClass: String?, notes: String?) {
+            eventsFlow.value = eventsFlow.value.map {
+                if (it.eventId == eventId) it.copy(reviewStatus = status, reviewerClass = reviewerClass, notes = notes) else it
+            }
+        }
     }
 
     private val sessionA = ScanSessionEntity(
@@ -227,5 +232,38 @@ class ReportViewModelTest {
         assertEquals(listOf("sess-1"), sessionDao.deletedIds)
         assertNull(vm.selectedSessionDetail.value)
         assertEquals(1, vm.sessionReports.value.size)
+    }
+
+    @Test
+    fun sessionReports_excludeDismissedFromStats_whileSelectedDetailReactsAndPreservesAudit() = runTest {
+        val dismissedPothole = event1.copy(eventId = 4, reviewStatus = "DISMISSED")
+        val eventDao = FakeEventDao(listOf(event1, event2, dismissedPothole))
+        val repo = RoadInspectionRepository(
+            injectedSessionDao = FakeSessionDao(listOf(sessionA)),
+            injectedEventDao = eventDao
+        )
+        val vm = ReportViewModel(repo)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(2, vm.totalActiveHazards.value)
+        assertEquals(1, vm.totalActivePotholes.value)
+        val report = vm.sessionReports.value.first()
+        assertEquals(2, report.totalHazards)
+        assertEquals(1, report.potholes)
+
+        vm.selectSession(sessionA)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(3, vm.selectedSessionDetail.value?.events?.size)
+
+        // Review update occurs while session detail is open -> reactive update without re-selecting
+        repo.updateReview(1L, "DISMISSED", null, "False positive")
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(1, vm.totalActiveHazards.value)
+        assertEquals(0, vm.totalActivePotholes.value)
+        assertEquals(1, vm.sessionReports.value.first().totalHazards)
+        val updatedEvent = vm.selectedSessionDetail.value?.events?.first { it.eventId == 1L }
+        assertEquals("DISMISSED", updatedEvent?.reviewStatus)
+        assertEquals("False positive", updatedEvent?.notes)
     }
 }

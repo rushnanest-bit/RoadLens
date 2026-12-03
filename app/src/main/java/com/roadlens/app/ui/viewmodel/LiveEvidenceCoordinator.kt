@@ -37,6 +37,7 @@ internal class LiveEvidenceCoordinator(
         longitude: Double?,
         accuracy: Float?,
         frameBitmap: Bitmap?,
+        gpsTimestampMs: Long? = null,
         recycleOnce: () -> Unit
     ) {
         var saved: EvidencePaths? = null
@@ -60,7 +61,8 @@ internal class LiveEvidenceCoordinator(
                     lon = longitude,
                     accuracy = accuracy,
                     evidencePath = saved?.annotatedPath,
-                    originalEvidencePath = saved?.originalPath
+                    originalEvidencePath = saved?.originalPath,
+                    gpsTimestampMs = gpsTimestampMs
                 )
                 committed = true
             } catch (dbErr: Throwable) {

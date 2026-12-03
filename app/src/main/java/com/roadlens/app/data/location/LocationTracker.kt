@@ -21,7 +21,7 @@ class LocationTracker(context: Context) {
 
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
-            result.lastLocation?.let { _currentLocation.value = it }
+            result.lastLocation?.let { updateIfNewer(it) }
         }
     }
 
@@ -29,15 +29,22 @@ class LocationTracker(context: Context) {
     fun startTracking() {
         runCatching {
             client.lastLocation.addOnSuccessListener { loc ->
-                loc?.let { _currentLocation.value = it }
+                loc?.let { updateIfNewer(it) }
             }
             client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null).addOnSuccessListener { loc ->
-                loc?.let { _currentLocation.value = it }
+                loc?.let { updateIfNewer(it) }
             }
             val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1500L)
                 .setMinUpdateIntervalMillis(1000L)
                 .build()
             client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+        }
+    }
+
+    private fun updateIfNewer(candidate: Location) {
+        val existing = _currentLocation.value
+        if (existing == null || candidate.time >= existing.time) {
+            _currentLocation.value = candidate
         }
     }
 

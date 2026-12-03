@@ -59,11 +59,12 @@ class MapViewModelTest {
     private lateinit var viewModel: MapViewModel
 
     private val sampleEvents = listOf(
-        DetectionEventEntity(eventId = 1, sessionId = "s1", capturedAt = 1000L, classId = 3, className = "Pothole (D40)", confidence = 0.9f, left = 0f, top = 0f, right = 10f, bottom = 10f, latitude = 12.9716, longitude = 77.5946, reviewStatus = "PENDING"),
-        DetectionEventEntity(eventId = 2, sessionId = "s1", capturedAt = 1200L, classId = 0, className = "Longitudinal Crack (D00)", confidence = 0.8f, left = 0f, top = 0f, right = 10f, bottom = 10f, latitude = 12.9720, longitude = 77.5950, reviewStatus = "CONFIRMED"),
-        DetectionEventEntity(eventId = 3, sessionId = "s1", capturedAt = 1400L, classId = 3, className = "Pothole (D40)", confidence = 0.85f, left = 0f, top = 0f, right = 10f, bottom = 10f, latitude = null, longitude = null, reviewStatus = "PENDING"), // unlocated
-        DetectionEventEntity(eventId = 4, sessionId = "s1", capturedAt = 1600L, classId = 2, className = "Alligator Crack (D20)", confidence = 0.75f, left = 0f, top = 0f, right = 10f, bottom = 10f, latitude = 12.9730, longitude = 77.5960, reviewStatus = "PENDING"),
-        DetectionEventEntity(eventId = 5, sessionId = "s1", capturedAt = 1800L, classId = 1, className = "Transverse Crack (D10)", confidence = 0.7f, left = 0f, top = 0f, right = 10f, bottom = 10f, latitude = 12.9740, longitude = 77.5970, reviewStatus = "DISMISSED")
+        DetectionEventEntity(eventId = 1, sessionId = "s1", capturedAt = 1000L, classId = 3, className = "Pothole (D40)", confidence = 0.9f, left = 0f, top = 0f, right = 10f, bottom = 10f, latitude = 12.9716, longitude = 77.5946, locationSource = "GPS", reviewStatus = "PENDING"),
+        DetectionEventEntity(eventId = 2, sessionId = "s1", capturedAt = 1200L, classId = 0, className = "Longitudinal Crack (D00)", confidence = 0.8f, left = 0f, top = 0f, right = 10f, bottom = 10f, latitude = 12.9720, longitude = 77.5950, locationSource = "GPS", reviewStatus = "CONFIRMED"),
+        DetectionEventEntity(eventId = 3, sessionId = "s1", capturedAt = 1400L, classId = 3, className = "Pothole (D40)", confidence = 0.85f, left = 0f, top = 0f, right = 10f, bottom = 10f, latitude = null, longitude = null, locationSource = "UNLOCATED", reviewStatus = "PENDING"),
+        DetectionEventEntity(eventId = 4, sessionId = "s1", capturedAt = 1600L, classId = 2, className = "Alligator Crack (D20)", confidence = 0.75f, left = 0f, top = 0f, right = 10f, bottom = 10f, latitude = 12.9730, longitude = 77.5960, locationSource = "GPS", reviewStatus = "PENDING"),
+        DetectionEventEntity(eventId = 5, sessionId = "s1", capturedAt = 1800L, classId = 1, className = "Transverse Crack (D10)", confidence = 0.7f, left = 0f, top = 0f, right = 10f, bottom = 10f, latitude = 12.9740, longitude = 77.5970, locationSource = "GPS", reviewStatus = "DISMISSED"),
+        DetectionEventEntity(eventId = 6, sessionId = "s1", capturedAt = 1900L, classId = 3, className = "Pothole (D40)", confidence = 0.88f, left = 0f, top = 0f, right = 10f, bottom = 10f, latitude = 12.9750, longitude = 77.5980, gpsAccuracyM = 45f, locationSource = "UNLOCATED", reviewStatus = "PENDING")
     )
 
     @Before
@@ -83,12 +84,12 @@ class MapViewModelTest {
     }
 
     @Test
-    fun hazards_filtersOutEventsWithoutCoordinates() = runTest {
+    fun hazards_filtersOutNullCoordinatesAndUnlocatedEvents() = runTest {
         testDispatcher.scheduler.advanceUntilIdle()
         val list = viewModel.hazards.value
-        // Out of 5 sample events, 1 has null coordinates, so 4 should be returned
         assertEquals(4, list.size)
-        assertTrue(list.all { it.latitude != null && it.longitude != null })
+        assertTrue(list.all { it.locationSource == "GPS" && it.latitude != null && it.longitude != null })
+        assertFalse(list.any { it.eventId == 6L || it.eventId == 3L })
     }
 
     @Test

@@ -37,7 +37,9 @@ class MapViewModel(
         _defectFilter,
         _statusFilter
     ) { allEvents, currentDefect, currentStatus ->
-        val locatedEvents = allEvents.filter { it.latitude != null && it.longitude != null }
+        val locatedEvents = allEvents.filter {
+            it.locationSource == "GPS" && it.latitude != null && it.longitude != null
+        }
         locatedEvents.filter { event ->
             val matchesDefect = when (currentDefect) {
                 MapDefectFilter.ALL -> true

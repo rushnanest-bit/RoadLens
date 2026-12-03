@@ -56,8 +56,8 @@ class ScanViewModelRepositoryTest {
         override fun getEventsForSession(sessionId: String): Flow<List<DetectionEventEntity>> = flowOf(list)
         override suspend fun getEventsForSessionOnce(sessionId: String): List<DetectionEventEntity> = list
         override fun getAllEvents(): Flow<List<DetectionEventEntity>> = flowOf(list)
-        override fun getTotalHazardsCount(): Flow<Int> = flowOf(list.size)
-        override fun getPotholesCount(): Flow<Int> = flowOf(list.count { it.classId == 3 })
+        override fun getTotalHazardsCount(): Flow<Int> = flowOf(list.count { it.reviewStatus != "DISMISSED" })
+        override fun getPotholesCount(): Flow<Int> = flowOf(list.count { it.classId == 3 && it.reviewStatus != "DISMISSED" })
         override fun getPendingReviewCount(): Flow<Int> = flowOf(list.count { it.reviewStatus == "PENDING" })
         override suspend fun updateReviewStatus(eventId: Long, status: String, reviewerClass: String?, notes: String?) = Unit
     }
@@ -73,15 +73,19 @@ class ScanViewModelRepositoryTest {
     }
 
     @Test
-    fun init_withRepository_streamsOverviewMetricsAndRecentSessions() = runTest {
+    fun init_withRepository_streamsOverviewMetricsAndRecentSessions_excludingDismissed() = runTest {
         val session = ScanSessionEntity(sessionId = "s1", vehicleLabel = "V1", routeLabel = "R1", startedAt = 100L)
-        val event = DetectionEventEntity(
+        val activePothole = DetectionEventEntity(
             eventId = 1, sessionId = "s1", capturedAt = 100L, classId = 3, className = "Pothole (D40)",
-            confidence = 0.9f, left = 0f, top = 0f, right = 10f, bottom = 10f
+            confidence = 0.9f, left = 0f, top = 0f, right = 10f, bottom = 10f, reviewStatus = "CONFIRMED"
+        )
+        val dismissedPothole = DetectionEventEntity(
+            eventId = 2, sessionId = "s1", capturedAt = 200L, classId = 3, className = "Pothole (D40)",
+            confidence = 0.7f, left = 0f, top = 0f, right = 10f, bottom = 10f, reviewStatus = "DISMISSED"
         )
         val repo = RoadInspectionRepository(
             injectedSessionDao = SimpleSessionDao(listOf(session)),
-            injectedEventDao = SimpleEventDao(listOf(event))
+            injectedEventDao = SimpleEventDao(listOf(activePothole, dismissedPothole))
         )
 
         val vm = ScanViewModel(StubDetector(), repo)
@@ -91,5 +95,7 @@ class ScanViewModelRepositoryTest {
         assertEquals(1, vm.uiState.value.metricsState.roadHazards)
         assertEquals(1, vm.uiState.value.metricsState.potholes)
         assertEquals(1, vm.uiState.value.cameraState.recentSessions.size)
+        assertEquals(1, vm.uiState.value.cameraState.lastSessionHazards)
+        assertEquals(1, vm.uiState.value.cameraState.lastSessionPotholes)
     }
 }

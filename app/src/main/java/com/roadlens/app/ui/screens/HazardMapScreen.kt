@@ -63,6 +63,7 @@ fun HazardMapScreen(
     var hasCenteredUserLocation by remember { mutableStateOf(false) }
     var searchedLocation by remember { mutableStateOf<SearchLocationResult?>(null) }
     var isSearching by remember { mutableStateOf(false) }
+    val currentHazardsState = rememberUpdatedState(hazards)
 
     DisposableEffect(lifecycleOwner, hasLocationPermission) {
         val observer = LifecycleEventObserver { _, event ->
@@ -131,7 +132,7 @@ fun HazardMapScreen(
                         map.cameraPosition = CameraPosition.Builder().target(initialTarget).zoom(15.0).build()
                         map.setStyle(RoadMapStyle.createStyleBuilder()) { maplibreMapInstance = map }
                         map.setOnMarkerClickListener { marker ->
-                            val clicked = hazards.firstOrNull { marker.title?.contains("#${it.eventId}") == true }
+                            val clicked = currentHazardsState.value.firstOrNull { marker.title?.endsWith("(#${it.eventId})") == true }
                             if (clicked != null) { viewModel.selectHazard(clicked); true } else false
                         }
                     }

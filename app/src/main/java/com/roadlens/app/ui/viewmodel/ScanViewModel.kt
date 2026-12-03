@@ -48,7 +48,7 @@ class ScanViewModel(
             viewModelScope.launch {
                 combine(repo.getAllSessions(), repo.getAllEvents()) { list, evts ->
                     val last = list.firstOrNull()
-                    val lastEvs = if (last != null) evts.filter { it.sessionId == last.sessionId } else emptyList()
+                    val lastEvs = if (last != null) evts.filter { it.sessionId == last.sessionId && it.reviewStatus != "DISMISSED" } else emptyList()
                     val p = lastEvs.count { it.classId == 3 }
                     val c = lastEvs.count { it.classId in listOf(0, 1, 2) }
                     list to Triple(lastEvs.size, p, c)
@@ -120,7 +120,7 @@ class ScanViewModel(
 
     fun dismissCompletionSummary() = _uiState.update { it.copy(cameraState = it.cameraState.copy(completedSummary = null)) }
 
-    fun processCameraFrame(detections: List<RoadDetection>, timestampMs: Long, lat: Double? = null, lon: Double? = null, accuracy: Float? = null, frameBitmap: Bitmap? = null) {
+    fun processCameraFrame(detections: List<RoadDetection>, timestampMs: Long, lat: Double? = null, lon: Double? = null, accuracy: Float? = null, frameBitmap: Bitmap? = null, gpsTimestampMs: Long? = null) {
         val recycled = AtomicBoolean(false)
         fun recycleOnce() {
             if (frameBitmap != null && recycled.compareAndSet(false, true) && !frameBitmap.isRecycled) frameBitmap.recycle()
@@ -133,7 +133,7 @@ class ScanViewModel(
             recycleOnce()
         } else {
             viewModelScope.launch {
-                evidenceCoordinator.persistAcceptedEvidence(sid, accepted, timestampMs, lat, lon, accuracy, frameBitmap) { recycleOnce() }
+                evidenceCoordinator.persistAcceptedEvidence(sid, accepted, timestampMs, lat, lon, accuracy, frameBitmap, gpsTimestampMs) { recycleOnce() }
             }
         }
         val p = accepted.count { it.classIndex == 3 }

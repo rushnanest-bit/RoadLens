@@ -11,8 +11,8 @@ import com.roadlens.app.domain.util.ReportExportHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -24,14 +24,35 @@ class ReportViewModel(
     private val repository: RoadInspectionRepository
 ) : ViewModel() {
 
-    private val _selectedSessionDetail = MutableStateFlow<SessionDetailReport?>(null)
-    val selectedSessionDetail: StateFlow<SessionDetailReport?> = _selectedSessionDetail.asStateFlow()
+    private val _selectedSession = MutableStateFlow<ScanSessionEntity?>(null)
 
     val rawSessions: StateFlow<List<ScanSessionEntity>> = repository.getAllSessions()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val rawEvents: StateFlow<List<DetectionEventEntity>> = repository.getAllEvents()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val totalActiveHazards: StateFlow<Int> = rawEvents.map { events ->
+        events.count { it.reviewStatus != "DISMISSED" }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
+    val totalActivePotholes: StateFlow<Int> = rawEvents.map { events ->
+        events.count { it.classId == 3 && it.reviewStatus != "DISMISSED" }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
+    val selectedSessionDetail: StateFlow<SessionDetailReport?> = combine(
+        _selectedSession,
+        rawSessions,
+        rawEvents
+    ) { selected, sessions, events ->
+        if (selected == null) {
+            null
+        } else {
+            val latestSession = sessions.firstOrNull { it.sessionId == selected.sessionId } ?: selected
+            val sessionEvents = events.filter { it.sessionId == latestSession.sessionId }
+            SessionDetailReport(latestSession, sessionEvents)
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val sessionReports: StateFlow<List<SessionReportItem>> = combine(
         rawSessions,
@@ -40,13 +61,14 @@ class ReportViewModel(
         val eventsBySession = events.groupBy { it.sessionId }
         sessions.map { session ->
             val sessionEvents = eventsBySession[session.sessionId] ?: emptyList()
-            val potholes = sessionEvents.count { it.classId == 3 }
-            val cracks = sessionEvents.count { it.classId in listOf(0, 1, 2) }
-            val other = sessionEvents.size - (potholes + cracks)
-            val snapshots = sessionEvents.mapNotNull { it.evidencePath ?: it.originalEvidencePath }.distinct().size
+            val activeEvents = sessionEvents.filter { it.reviewStatus != "DISMISSED" }
+            val potholes = activeEvents.count { it.classId == 3 }
+            val cracks = activeEvents.count { it.classId in listOf(0, 1, 2) }
+            val other = activeEvents.size - (potholes + cracks)
+            val snapshots = activeEvents.mapNotNull { it.evidencePath ?: it.originalEvidencePath }.distinct().size
             SessionReportItem(
                 session = session,
-                totalHazards = sessionEvents.size,
+                totalHazards = activeEvents.size,
                 potholes = potholes,
                 cracks = cracks,
                 otherHazards = other,
@@ -56,21 +78,14 @@ class ReportViewModel(
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     fun selectSession(session: ScanSessionEntity?) {
-        if (session == null) {
-            _selectedSessionDetail.value = null
-            return
-        }
-        viewModelScope.launch {
-            val events = rawEvents.value.filter { it.sessionId == session.sessionId }
-            _selectedSessionDetail.value = SessionDetailReport(session, events)
-        }
+        _selectedSession.value = session
     }
 
     fun deleteSession(sessionId: String) {
         viewModelScope.launch {
             repository.deleteSession(sessionId)
-            if (_selectedSessionDetail.value?.session?.sessionId == sessionId) {
-                _selectedSessionDetail.value = null
+            if (_selectedSession.value?.sessionId == sessionId) {
+                _selectedSession.value = null
             }
         }
     }

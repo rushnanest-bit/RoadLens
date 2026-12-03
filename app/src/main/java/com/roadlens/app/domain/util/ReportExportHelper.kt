@@ -11,24 +11,66 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Utility helper for formatting and exporting inspection CSV reports.
- * Strictly under 100 lines per project engineering rules.
+ * Utility helper for formatting and exporting inspection CSV reports with RFC-4180 escaping.
+ * Strictly under 120 lines per project engineering rules.
  */
 object ReportExportHelper {
 
-    private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+    private const val CSV_HEADER =
+        "Event ID,Session ID,Vehicle,Route,Timestamp,Hazard Type,Confidence,Latitude,Longitude," +
+            "GPS Accuracy (m),Location Source,Review Status,Reviewer Class,Notes," +
+            "BBox Left,BBox Top,BBox Right,BBox Bottom,Evidence Path,Original Evidence Path\n"
+
+    private val dateFormatThreadLocal = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat =
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+    }
+
+    fun escapeCsv(value: String, alwaysQuote: Boolean = false): String {
+        val escaped = value.replace("\"", "\"\"")
+        val needsQuotes = alwaysQuote ||
+            escaped.contains(',') ||
+            escaped.contains('"') ||
+            escaped.contains('\n') ||
+            escaped.contains('\r')
+        return if (needsQuotes) "\"$escaped\"" else escaped
+    }
 
     fun generateCsv(sessions: List<ScanSessionEntity>, events: List<DetectionEventEntity>): String {
-        val sb = StringBuilder()
-        sb.append("Event ID,Session ID,Vehicle,Timestamp,Hazard Type,Confidence,Latitude,Longitude,Review Status\n")
-
+        val sb = StringBuilder(CSV_HEADER)
+        val formatter = dateFormatThreadLocal.get() ?: SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         val sessionMap = sessions.associateBy { it.sessionId }
         for (event in events) {
-            val vehicle = sessionMap[event.sessionId]?.vehicleLabel ?: "Unknown"
-            val formattedTime = dateFormat.format(Date(event.capturedAt))
+            val session = sessionMap[event.sessionId]
+            val vehicle = session?.vehicleLabel ?: "Unknown"
+            val route = session?.routeLabel ?: "Unknown"
+            val formattedTime = formatter.format(Date(event.capturedAt))
             val lat = event.latitude?.toString() ?: "N/A"
             val lon = event.longitude?.toString() ?: "N/A"
-            sb.append("${event.eventId},${event.sessionId},\"$vehicle\",\"$formattedTime\",\"${event.className}\",${String.format(Locale.US, "%.2f", event.confidence)},$lat,$lon,${event.reviewStatus}\n")
+            val accuracy = event.gpsAccuracyM?.let { String.format(Locale.US, "%.1f", it) } ?: "N/A"
+            val row = listOf(
+                event.eventId.toString(),
+                escapeCsv(event.sessionId),
+                escapeCsv(vehicle, alwaysQuote = true),
+                escapeCsv(route),
+                escapeCsv(formattedTime, alwaysQuote = true),
+                escapeCsv(event.className, alwaysQuote = true),
+                String.format(Locale.US, "%.2f", event.confidence),
+                lat,
+                lon,
+                accuracy,
+                escapeCsv(event.locationSource),
+                escapeCsv(event.reviewStatus),
+                escapeCsv(event.reviewerClass.orEmpty()),
+                escapeCsv(event.notes.orEmpty()),
+                String.format(Locale.US, "%.1f", event.left),
+                String.format(Locale.US, "%.1f", event.top),
+                String.format(Locale.US, "%.1f", event.right),
+                String.format(Locale.US, "%.1f", event.bottom),
+                escapeCsv(event.evidencePath.orEmpty()),
+                escapeCsv(event.originalEvidencePath.orEmpty())
+            )
+            sb.append(row.joinToString(",")).append('\n')
         }
         return sb.toString()
     }
