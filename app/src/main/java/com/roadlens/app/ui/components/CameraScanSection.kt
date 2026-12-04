@@ -20,6 +20,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.roadlens.app.ai.RoadDefectDetector
 import com.roadlens.app.data.location.LocationTracker
 import com.roadlens.app.domain.model.RoadDetection
+import com.roadlens.app.domain.util.GpsFixStatus
+import com.roadlens.app.domain.util.GpsQualityHelper
 import com.roadlens.app.domain.util.PermissionHelper
 import com.roadlens.app.ui.viewmodel.CameraScanUiState
 import com.roadlens.app.ui.viewmodel.ScanViewModel
@@ -139,21 +141,22 @@ fun CameraScanSection(
                 isScanningActive = !cameraState.isPaused,
                 onFrameCaptured = { dets, time, frameBmp: Bitmap? ->
                     val loc = locationTracker.currentLocation.value
-                    viewModel.processCameraFrame(dets, time, loc?.latitude, loc?.longitude, loc?.accuracy, frameBmp)
+                    viewModel.processCameraFrame(dets, time, loc?.latitude, loc?.longitude, loc?.accuracy, frameBmp, loc?.time)
                 }
             )
         } else {
             scannerContent(detector, !cameraState.isPaused) { dets, time ->
                 val loc = locationTracker.currentLocation.value
-                viewModel.processCameraFrame(dets, time, loc?.latitude, loc?.longitude, loc?.accuracy)
+                viewModel.processCameraFrame(dets, time, loc?.latitude, loc?.longitude, loc?.accuracy, gpsTimestampMs = loc?.time)
             }
         }
 
         Spacer(Modifier.height(10.dp))
-        val (gpsLabel, gpsColor) = when {
-            location == null -> "GPS: Acquiring satellite fix..." to Color(0xFF6B7280)
-            (location?.accuracy ?: 99f) <= 25f -> "GPS: Locked (${location?.accuracy?.toInt()}m accuracy)" to Color(0xFF16A34A)
-            else -> "GPS: Weak fix (${location?.accuracy?.toInt()}m)" to Color(0xFFD97706)
+        val (gpsStatus, gpsLabel) = GpsQualityHelper.formatStatusLabel(location, System.currentTimeMillis())
+        val gpsColor = when (gpsStatus) {
+            GpsFixStatus.ACQUIRING -> Color(0xFF6B7280)
+            GpsFixStatus.LOCKED -> Color(0xFF16A34A)
+            GpsFixStatus.STALE, GpsFixStatus.WEAK -> Color(0xFFD97706)
         }
         Surface(color = Color.White, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
             Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {

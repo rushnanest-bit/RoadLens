@@ -5,6 +5,7 @@ import com.roadlens.app.data.local.dao.ScanSessionDao
 import com.roadlens.app.data.local.entity.DetectionEventEntity
 import com.roadlens.app.data.local.entity.ScanSessionEntity
 import com.roadlens.app.domain.model.RoadDetection
+import com.roadlens.app.domain.util.effectiveClassId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -69,12 +70,46 @@ class RoadInspectionRepositoryTest {
         override suspend fun getEventsForSessionOnce(sessionId: String): List<DetectionEventEntity> =
             events.filter { it.sessionId == sessionId }
         override fun getAllEvents(): Flow<List<DetectionEventEntity>> = kotlinx.coroutines.flow.flow { emit(events.toList()) }
-        override fun getTotalHazardsCount(): Flow<Int> = kotlinx.coroutines.flow.flow { emit(events.size) }
-        override fun getPotholesCount(): Flow<Int> = kotlinx.coroutines.flow.flow { emit(events.count { it.classId == 3 }) }
+        override fun getEventsByReviewStatusRaw(status: String): Flow<List<DetectionEventEntity>> =
+            kotlinx.coroutines.flow.flow { emit(events.filter { it.reviewStatus == status }) }
+        override fun getEventByIdFlow(eventId: Long): Flow<DetectionEventEntity?> =
+            kotlinx.coroutines.flow.flow { emit(events.firstOrNull { it.eventId == eventId }) }
+        override suspend fun getEventById(eventId: Long): DetectionEventEntity? =
+            events.firstOrNull { it.eventId == eventId }
+        override fun getTotalHazardsCount(): Flow<Int> =
+            kotlinx.coroutines.flow.flow { emit(events.count { it.reviewStatus != "DISMISSED" }) }
+        override fun getPotholesCount(): Flow<Int> =
+            kotlinx.coroutines.flow.flow { emit(events.count { it.effectiveClassId == 3 && it.reviewStatus != "DISMISSED" }) }
         override fun getPendingReviewCount(): Flow<Int> = kotlinx.coroutines.flow.flow { emit(events.count { it.reviewStatus == "PENDING" }) }
         override suspend fun updateReviewStatus(eventId: Long, status: String, reviewerClass: String?, notes: String?) {
             val idx = events.indexOfFirst { it.eventId == eventId }
             if (idx >= 0) events[idx] = events[idx].copy(reviewStatus = status, reviewerClass = reviewerClass, notes = notes)
+        }
+        override suspend fun updateReviewDetails(
+            eventId: Long,
+            status: String,
+            finalClassId: Int?,
+            reviewerClass: String?,
+            notes: String?,
+            reviewedAt: Long
+        ) {
+            val idx = events.indexOfFirst { it.eventId == eventId }
+            if (idx >= 0) {
+                events[idx] = events[idx].copy(
+                    reviewStatus = status,
+                    finalClassId = finalClassId,
+                    reviewerClass = reviewerClass,
+                    notes = notes,
+                    reviewedAt = reviewedAt
+                )
+            }
+        }
+        override suspend fun updateSeverity(eventId: Long, severity: String?, reviewedAt: Long) {
+            val idx = events.indexOfFirst { it.eventId == eventId }
+            if (idx >= 0) events[idx] = events[idx].copy(severity = severity, reviewedAt = reviewedAt)
+        }
+        override suspend fun deleteEventById(eventId: Long) {
+            events.removeAll { it.eventId == eventId }
         }
     }
 
@@ -138,9 +173,9 @@ class RoadInspectionRepositoryTest {
     }
 
     @Test
-    fun recordDetections_withAccurateGps_tagsAsGpsSource() = runBlocking {
+    fun recordDetections_withAccurateFreshGps_tagsAsGpsSource() = runBlocking {
         val det = RoadDetection(3, "Pothole (D40)", 0.9f, 10f, 10f, 50f, 50f, 640, 480)
-        repository.recordDetections("sess-1", listOf(det), 1000L, 12.9716, 77.5946, 10.0f)
+        repository.recordDetections("sess-1", listOf(det), 10_000L, 12.9716, 77.5946, 10.0f, gpsTimestampMs = 9_000L)
 
         assertEquals(1, fakeEventDao.events.size)
         val e = fakeEventDao.events.first()
@@ -150,32 +185,42 @@ class RoadInspectionRepositoryTest {
     }
 
     @Test
-    fun recordDetections_withPoorAccuracyOrNullCoordinates_tagsUnlocated() = runBlocking {
+    fun recordDetections_withPoorAccuracyStaleOrNullGps_tagsUnlocatedAndClearsCoordinates() = runBlocking {
         val det = RoadDetection(0, "Longitudinal Crack (D00)", 0.8f, 10f, 10f, 50f, 50f, 640, 480)
-        // Case 1: Inaccurate GPS (> 25m threshold)
-        repository.recordDetections("sess-1", listOf(det), 1000L, 12.9716, 77.5946, 35.0f)
+        repository.recordDetections("sess-1", listOf(det), 50_000L, 12.9716, 77.5946, 35.0f, gpsTimestampMs = 50_000L)
         assertEquals("UNLOCATED", fakeEventDao.events[0].locationSource)
+        assertEquals(null, fakeEventDao.events[0].latitude)
+        assertEquals(35.0f, fakeEventDao.events[0].gpsAccuracyM)
 
-        // Case 2: Null coordinates
-        repository.recordDetections("sess-1", listOf(det), 1000L, null, null, null)
+        repository.recordDetections("sess-1", listOf(det), 50_000L, 12.9716, 77.5946, 5.0f, gpsTimestampMs = 10_000L)
         assertEquals("UNLOCATED", fakeEventDao.events[1].locationSource)
+        assertEquals(null, fakeEventDao.events[1].latitude)
 
-        // Case 3: Empty detections list does nothing
-        repository.recordDetections("sess-1", emptyList(), 1000L, 12.9716, 77.5946, 5.0f)
-        assertEquals(2, fakeEventDao.events.size)
+        repository.recordDetections("sess-1", listOf(det), 1000L, null, null, null)
+        assertEquals("UNLOCATED", fakeEventDao.events[2].locationSource)
+
+        repository.recordDetections("sess-1", emptyList(), 1000L, 12.9716, 77.5946, 5.0f, gpsTimestampMs = 1000L)
+        assertEquals(3, fakeEventDao.events.size)
     }
 
     @Test
-    fun updateReview_modifiesReviewFields() = runBlocking {
-        val det = RoadDetection(3, "Pothole (D40)", 0.85f, 0f, 0f, 10f, 10f, 640, 480)
-        repository.recordDetections("sess-1", listOf(det), 1000L)
+    fun updateReview_dismissedExcludedFromActiveCounts_butPreservedInAuditEvents() = runBlocking {
+        val pothole = RoadDetection(3, "Pothole (D40)", 0.85f, 0f, 0f, 10f, 10f, 640, 480)
+        val crack = RoadDetection(0, "Longitudinal Crack (D00)", 0.80f, 0f, 0f, 10f, 10f, 640, 480)
+        repository.recordDetections("sess-1", listOf(pothole, crack), 1000L)
         fakeEventDao.events[0] = fakeEventDao.events[0].copy(eventId = 99L)
+        fakeEventDao.events[1] = fakeEventDao.events[1].copy(eventId = 100L)
 
-        repository.updateReview(99L, "CONFIRMED", "Severe Pothole", "Patch scheduled")
-        val e = fakeEventDao.events.first()
-        assertEquals("CONFIRMED", e.reviewStatus)
-        assertEquals("Severe Pothole", e.reviewerClass)
-        assertEquals("Patch scheduled", e.notes)
+        repository.updateReview(99L, "DISMISSED", null, "Shadow false positive")
+        repository.updateReview(100L, "CONFIRMED", "Alligator Crack (D20)", "Confirmed")
+
+        assertEquals(1, repository.totalHazards.first())
+        assertEquals(0, repository.totalPotholes.first())
+        assertEquals(0, repository.pendingReviews.first())
+        val auditEvents = repository.getAllEvents().first()
+        assertEquals(2, auditEvents.size)
+        assertEquals("DISMISSED", auditEvents.first { it.eventId == 99L }.reviewStatus)
+        assertEquals("Pothole (D40)", auditEvents.first { it.eventId == 99L }.className)
     }
 
     @Test
@@ -191,6 +236,19 @@ class RoadInspectionRepositoryTest {
         assertEquals(1, repository.totalHazards.first())
         assertEquals(1, repository.totalPotholes.first())
         assertEquals(1, repository.pendingReviews.first())
+    }
+
+    @Test
+    fun totalPotholes_reflectsRelabellingWhilePreservingOriginalAiFields() = runBlocking {
+        val crack = RoadDetection(0, "Longitudinal Crack (D00)", 0.84f, 0f, 0f, 20f, 20f, 640, 480)
+        repository.recordDetections("sess-1", listOf(crack), 1000L)
+        fakeEventDao.events[0] = fakeEventDao.events[0].copy(eventId = 51L)
+        assertEquals(0, repository.totalPotholes.first())
+
+        repository.updateReview(51L, "CONFIRMED", reviewerClass = "Pothole (D40)", finalClassId = 3)
+        assertEquals(1, repository.totalPotholes.first())
+        assertEquals(0, fakeEventDao.getEventById(51L)?.classId)
+        assertEquals("Longitudinal Crack (D00)", fakeEventDao.getEventById(51L)?.className)
     }
 
     @Test(expected = IllegalStateException::class)

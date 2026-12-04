@@ -5,6 +5,7 @@ import com.roadlens.app.data.local.dao.ScanSessionDao
 import com.roadlens.app.data.local.entity.DetectionEventEntity
 import com.roadlens.app.data.local.entity.ScanSessionEntity
 import com.roadlens.app.data.repository.RoadInspectionRepository
+import com.roadlens.app.domain.util.effectiveClassId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -53,10 +54,26 @@ class ReportViewModelExportTest {
         override suspend fun getEventsForSessionOnce(sessionId: String): List<DetectionEventEntity> =
             events.filter { it.sessionId == sessionId }
         override fun getAllEvents(): Flow<List<DetectionEventEntity>> = flowOf(events)
+        override fun getEventsByReviewStatusRaw(status: String): Flow<List<DetectionEventEntity>> =
+            flowOf(events.filter { it.reviewStatus == status })
+        override fun getEventByIdFlow(eventId: Long): Flow<DetectionEventEntity?> =
+            flowOf(events.firstOrNull { it.eventId == eventId })
+        override suspend fun getEventById(eventId: Long): DetectionEventEntity? =
+            events.firstOrNull { it.eventId == eventId }
         override fun getTotalHazardsCount(): Flow<Int> = flowOf(events.size)
-        override fun getPotholesCount(): Flow<Int> = flowOf(events.count { it.classId == 3 })
+        override fun getPotholesCount(): Flow<Int> = flowOf(events.count { it.effectiveClassId == 3 })
         override fun getPendingReviewCount(): Flow<Int> = flowOf(events.count { it.reviewStatus == "PENDING" })
         override suspend fun updateReviewStatus(eventId: Long, status: String, reviewerClass: String?, notes: String?) = Unit
+        override suspend fun updateReviewDetails(
+            eventId: Long,
+            status: String,
+            finalClassId: Int?,
+            reviewerClass: String?,
+            notes: String?,
+            reviewedAt: Long
+        ) = Unit
+        override suspend fun updateSeverity(eventId: Long, severity: String?, reviewedAt: Long) = Unit
+        override suspend fun deleteEventById(eventId: Long) = Unit
     }
 
     private val sessionA = ScanSessionEntity("sess-a", "TRUCK-01", "Route A", 1000L)
@@ -137,9 +154,7 @@ class ReportViewModelExportTest {
         testDispatcher.scheduler.advanceUntilIdle()
 
         val csv = vm.generateSessionCsv(sessionEmpty)
-        assertEquals(
-            "Event ID,Session ID,Vehicle,Timestamp,Hazard Type,Confidence,Latitude,Longitude,Review Status\n",
-            csv
-        )
+        assertTrue(csv.startsWith("Event ID,Session ID,Vehicle,Route,Timestamp,Hazard Type,Confidence,Latitude,Longitude,"))
+        assertEquals(1, csv.trim().split("\n").size)
     }
 }

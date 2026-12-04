@@ -110,13 +110,14 @@ class ScanViewModelEvidenceInstrumentedTest {
         val sid = awaitActiveSessionId(vm)
 
         val frame = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888)
-        vm.processCameraFrame(listOf(pothole(), crack()), 5_000L, 12.9716, 77.5946, 8f, frame)
+        vm.processCameraFrame(listOf(pothole(), crack()), 5_000L, 12.9716, 77.5946, 8f, frame, gpsTimestampMs = 4_500L)
 
         val events = awaitEvents(sid, 2)
         repeat(40) { if (!frame.isRecycled) delay(25) }
 
         assertTrue(frame.isRecycled)
         assertEquals(2, events.size)
+        assertEquals("GPS", events[0].locationSource)
         assertNotNull(events[0].evidencePath)
         assertNotNull(events[0].originalEvidencePath)
         assertEquals(events[0].evidencePath, events[1].evidencePath)
@@ -198,10 +199,23 @@ class ScanViewModelEvidenceInstrumentedTest {
             override fun getEventsForSession(sessionId: String): Flow<List<DetectionEventEntity>> = flowOf(emptyList())
             override suspend fun getEventsForSessionOnce(sessionId: String): List<DetectionEventEntity> = emptyList()
             override fun getAllEvents(): Flow<List<DetectionEventEntity>> = flowOf(emptyList())
+            override fun getEventsByReviewStatusRaw(status: String): Flow<List<DetectionEventEntity>> = flowOf(emptyList())
+            override fun getEventByIdFlow(eventId: Long): Flow<DetectionEventEntity?> = flowOf(null)
+            override suspend fun getEventById(eventId: Long): DetectionEventEntity? = null
             override fun getTotalHazardsCount(): Flow<Int> = flowOf(0)
             override fun getPotholesCount(): Flow<Int> = flowOf(0)
             override fun getPendingReviewCount(): Flow<Int> = flowOf(0)
             override suspend fun updateReviewStatus(eventId: Long, status: String, reviewerClass: String?, notes: String?) = Unit
+            override suspend fun updateReviewDetails(
+                eventId: Long,
+                status: String,
+                finalClassId: Int?,
+                reviewerClass: String?,
+                notes: String?,
+                reviewedAt: Long
+            ) = Unit
+            override suspend fun updateSeverity(eventId: Long, severity: String?, reviewedAt: Long) = Unit
+            override suspend fun deleteEventById(eventId: Long) = Unit
         }
         val repo = RoadInspectionRepository(injectedSessionDao = db.scanSessionDao(), injectedEventDao = failingEventDao, evidenceStorage = storage)
         val coordinator = LiveEvidenceCoordinator(repo, storage)
@@ -241,10 +255,23 @@ class ScanViewModelEvidenceInstrumentedTest {
             override fun getEventsForSession(sessionId: String): Flow<List<DetectionEventEntity>> = flowOf(emptyList())
             override suspend fun getEventsForSessionOnce(sessionId: String): List<DetectionEventEntity> = emptyList()
             override fun getAllEvents(): Flow<List<DetectionEventEntity>> = flowOf(emptyList())
+            override fun getEventsByReviewStatusRaw(status: String): Flow<List<DetectionEventEntity>> = flowOf(emptyList())
+            override fun getEventByIdFlow(eventId: Long): Flow<DetectionEventEntity?> = flowOf(null)
+            override suspend fun getEventById(eventId: Long): DetectionEventEntity? = null
             override fun getTotalHazardsCount(): Flow<Int> = flowOf(0)
             override fun getPotholesCount(): Flow<Int> = flowOf(0)
             override fun getPendingReviewCount(): Flow<Int> = flowOf(0)
             override suspend fun updateReviewStatus(eventId: Long, status: String, reviewerClass: String?, notes: String?) = Unit
+            override suspend fun updateReviewDetails(
+                eventId: Long,
+                status: String,
+                finalClassId: Int?,
+                reviewerClass: String?,
+                notes: String?,
+                reviewedAt: Long
+            ) = Unit
+            override suspend fun updateSeverity(eventId: Long, severity: String?, reviewedAt: Long) = Unit
+            override suspend fun deleteEventById(eventId: Long) = Unit
         }
         val repo = RoadInspectionRepository(injectedSessionDao = db.scanSessionDao(), injectedEventDao = blockingEventDao, evidenceStorage = storage)
         val coordinator = LiveEvidenceCoordinator(repo, storage)

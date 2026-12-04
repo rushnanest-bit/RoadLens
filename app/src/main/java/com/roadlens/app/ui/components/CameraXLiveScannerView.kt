@@ -39,8 +39,8 @@ import java.util.concurrent.Executors
 fun CameraXLiveScannerView(
     detector: RoadDefectDetector,
     isScanningActive: Boolean,
-    onFrameAnalyzed: (detections: List<RoadDetection>, timestampMs: Long) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
+    onFrameAnalyzed: (detections: List<RoadDetection>, timestampMs: Long) -> Unit = { _, _ -> },
     onCameraError: (Throwable) -> Unit = {},
     onFrameCaptured: ((detections: List<RoadDetection>, timestampMs: Long, frameBitmap: Bitmap?) -> Unit)? = null,
     cameraProviderFutureProvider: (Context) -> ListenableFuture<ProcessCameraProvider> = {

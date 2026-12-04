@@ -1,5 +1,6 @@
 package com.roadlens.app.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -22,5 +23,10 @@ data class ScanSessionEntity(
     val appVersion: String = "1.0",
     val sourceMode: String = "CAMERA", // CAMERA, VIDEO, IMAGE
     val startLocation: String? = null,
-    val stopLocation: String? = null
+    val stopLocation: String? = null,
+    val operatorLabel: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val validGpsFixCount: Int = 0,
+    @ColumnInfo(defaultValue = "0")
+    val totalAnalyzedFrames: Int = 0
 )

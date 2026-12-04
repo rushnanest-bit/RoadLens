@@ -71,10 +71,28 @@ class ScanViewModelEvidenceTest {
         override suspend fun getEventsForSessionOnce(sessionId: String): List<DetectionEventEntity> =
             inserted.filter { it.sessionId == sessionId }
         override fun getAllEvents(): Flow<List<DetectionEventEntity>> = flow
+        override fun getEventsByReviewStatusRaw(status: String): Flow<List<DetectionEventEntity>> =
+            MutableStateFlow(inserted.filter { it.reviewStatus == status })
+        override fun getEventByIdFlow(eventId: Long): Flow<DetectionEventEntity?> =
+            MutableStateFlow(inserted.firstOrNull { it.eventId == eventId })
+        override suspend fun getEventById(eventId: Long): DetectionEventEntity? =
+            inserted.firstOrNull { it.eventId == eventId }
         override fun getTotalHazardsCount(): Flow<Int> = MutableStateFlow(inserted.size)
         override fun getPotholesCount(): Flow<Int> = MutableStateFlow(inserted.count { it.classId == 3 })
         override fun getPendingReviewCount(): Flow<Int> = MutableStateFlow(inserted.size)
         override suspend fun updateReviewStatus(eventId: Long, status: String, reviewerClass: String?, notes: String?) = Unit
+        override suspend fun updateReviewDetails(
+            eventId: Long,
+            status: String,
+            finalClassId: Int?,
+            reviewerClass: String?,
+            notes: String?,
+            reviewedAt: Long
+        ) = Unit
+        override suspend fun updateSeverity(eventId: Long, severity: String?, reviewedAt: Long) = Unit
+        override suspend fun deleteEventById(eventId: Long) {
+            inserted.removeAll { it.eventId == eventId }
+        }
     }
 
     private val noOpStorage = object : EvidenceStorage {

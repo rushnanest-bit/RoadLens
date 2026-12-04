@@ -21,6 +21,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.roadlens.app.data.location.LocationTracker
+import com.roadlens.app.domain.util.effectiveClassId
+import com.roadlens.app.domain.util.effectiveClassName
 import com.roadlens.app.ui.components.HazardDetailCard
 import com.roadlens.app.ui.components.MapTopFilterBar
 import com.roadlens.app.ui.viewmodel.MapViewModel
@@ -63,6 +65,7 @@ fun HazardMapScreen(
     var hasCenteredUserLocation by remember { mutableStateOf(false) }
     var searchedLocation by remember { mutableStateOf<SearchLocationResult?>(null) }
     var isSearching by remember { mutableStateOf(false) }
+    val currentHazardsState = rememberUpdatedState(hazards)
 
     DisposableEffect(lifecycleOwner, hasLocationPermission) {
         val observer = LifecycleEventObserver { _, event ->
@@ -100,8 +103,8 @@ fun HazardMapScreen(
             val lat = h.latitude ?: return@forEach
             val lon = h.longitude ?: return@forEach
             map.addMarker(
-                MarkerOptions().position(LatLng(lat, lon)).icon(HazardMapIconHelper.getIconForClass(context, h.classId))
-                    .title("${h.className} (#${h.eventId})").snippet("${(h.confidence * 100).toInt()}% • ${h.reviewStatus}")
+                MarkerOptions().position(LatLng(lat, lon)).icon(HazardMapIconHelper.getIconForClass(context, h.effectiveClassId))
+                    .title("${h.effectiveClassName} (#${h.eventId})").snippet("${(h.confidence * 100).toInt()}% • ${h.reviewStatus}")
             )
         }
         userLocation?.let { loc ->
@@ -131,7 +134,7 @@ fun HazardMapScreen(
                         map.cameraPosition = CameraPosition.Builder().target(initialTarget).zoom(15.0).build()
                         map.setStyle(RoadMapStyle.createStyleBuilder()) { maplibreMapInstance = map }
                         map.setOnMarkerClickListener { marker ->
-                            val clicked = hazards.firstOrNull { marker.title?.contains("#${it.eventId}") == true }
+                            val clicked = currentHazardsState.value.firstOrNull { marker.title?.endsWith("(#${it.eventId})") == true }
                             if (clicked != null) { viewModel.selectHazard(clicked); true } else false
                         }
                     }

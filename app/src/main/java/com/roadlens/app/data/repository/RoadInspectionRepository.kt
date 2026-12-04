@@ -1,13 +1,23 @@
 package com.roadlens.app.data.repository
 
+import androidx.room.withTransaction
+import com.roadlens.app.BuildConfig
 import com.roadlens.app.data.local.RoadLensDatabase
 import com.roadlens.app.data.local.dao.DetectionEventDao
+import com.roadlens.app.data.local.dao.ReviewActionDao
 import com.roadlens.app.data.local.dao.ScanSessionDao
 import com.roadlens.app.data.local.entity.DetectionEventEntity
+import com.roadlens.app.data.local.entity.ReviewActionEntity
 import com.roadlens.app.data.local.entity.ScanSessionEntity
 import com.roadlens.app.data.storage.EvidenceStorage
+import com.roadlens.app.domain.model.DefectSeverity
+import com.roadlens.app.domain.model.ReviewStatus
 import com.roadlens.app.domain.model.RoadDetection
+import com.roadlens.app.domain.util.GpsQualityHelper
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 /**
@@ -15,13 +25,18 @@ import java.util.UUID
  * Strictly under 200 lines per project engineering rules.
  */
 open class RoadInspectionRepository(
-    database: RoadLensDatabase? = null,
+    private val database: RoadLensDatabase? = null,
     injectedSessionDao: ScanSessionDao? = null,
     injectedEventDao: DetectionEventDao? = null,
-    private val evidenceStorage: EvidenceStorage? = null
+    private val evidenceStorage: EvidenceStorage? = null,
+    injectedReviewActionDao: ReviewActionDao? = null,
+    private val appVersion: String = BuildConfig.VERSION_NAME,
+    private val modelVersion: String = BuildConfig.MODEL_VERSION
 ) {
     private val sessionDao = injectedSessionDao ?: database?.scanSessionDao() ?: error("Database or DAO required")
     private val eventDao = injectedEventDao ?: database?.detectionEventDao() ?: error("Database or DAO required")
+    private val reviewActionDao = injectedReviewActionDao ?: database?.reviewActionDao()
+    private val reviewMutex = Mutex()
 
     val totalSessions: Flow<Int> = sessionDao.getTotalSessionsCount()
     val totalHazards: Flow<Int> = eventDao.getTotalHazardsCount()
@@ -32,7 +47,8 @@ open class RoadInspectionRepository(
         vehicleLabel: String,
         routeLabel: String,
         sourceMode: String,
-        startLocation: String? = null
+        startLocation: String? = null,
+        operatorLabel: String? = null
     ): String {
         val sessionId = UUID.randomUUID().toString()
         val session = ScanSessionEntity(
@@ -40,8 +56,11 @@ open class RoadInspectionRepository(
             vehicleLabel = vehicleLabel,
             routeLabel = routeLabel,
             startedAt = System.currentTimeMillis(),
+            modelVersion = modelVersion,
+            appVersion = appVersion,
             sourceMode = sourceMode,
-            startLocation = startLocation
+            startLocation = startLocation,
+            operatorLabel = operatorLabel
         )
         sessionDao.insertSession(session)
         return sessionId
@@ -67,49 +86,99 @@ open class RoadInspectionRepository(
         lon: Double? = null,
         accuracy: Float? = null,
         evidencePath: String? = null,
-        originalEvidencePath: String? = null
+        originalEvidencePath: String? = null,
+        gpsTimestampMs: Long? = null
     ) {
         if (detections.isEmpty()) return
-        val locationSource = if (lat != null && lon != null && (accuracy == null || accuracy <= 25f)) "GPS" else "UNLOCATED"
-
+        val evaluatedGps = GpsQualityHelper.evaluateFix(lat, lon, accuracy, gpsTimestampMs, timestampMs)
         val entities = detections.map { det ->
             DetectionEventEntity(
-                sessionId = sessionId,
-                capturedAt = timestampMs,
-                classId = det.classIndex,
-                className = det.className,
-                confidence = det.confidence,
-                left = det.left,
-                top = det.top,
-                right = det.right,
-                bottom = det.bottom,
-                latitude = lat,
-                longitude = lon,
-                gpsAccuracyM = accuracy,
-                locationSource = locationSource,
-                evidencePath = evidencePath,
-                originalEvidencePath = originalEvidencePath
+                sessionId = sessionId, capturedAt = timestampMs, classId = det.classIndex, className = det.className,
+                confidence = det.confidence, left = det.left, top = det.top, right = det.right, bottom = det.bottom,
+                latitude = evaluatedGps.latitude, longitude = evaluatedGps.longitude, gpsAccuracyM = evaluatedGps.accuracyM,
+                locationSource = evaluatedGps.locationSource, evidencePath = evidencePath, originalEvidencePath = originalEvidencePath,
+                imageWidth = if (det.imageWidth > 1) det.imageWidth else 0, imageHeight = if (det.imageHeight > 1) det.imageHeight else 0
             )
         }
         eventDao.insertEvents(entities)
     }
 
-    suspend fun updateReview(eventId: Long, status: String, reviewerClass: String? = null, notes: String? = null) {
-        eventDao.updateReviewStatus(eventId, status, reviewerClass, notes)
-    }
-
-    suspend fun deleteSession(sessionId: String) {
-        val sessionEvents = eventDao.getEventsForSessionOnce(sessionId)
-        val filePaths = sessionEvents.flatMap { listOfNotNull(it.evidencePath, it.originalEvidencePath) }
-        sessionDao.deleteSessionById(sessionId)
-        runCatching {
-            evidenceStorage?.deleteSessionEvidence(sessionId, filePaths)
+    suspend fun updateReview(
+        eventId: Long,
+        status: String,
+        reviewerClass: String? = null,
+        notes: String? = null,
+        finalClassId: Int? = null,
+        reviewerLabel: String? = null,
+        reviewedAt: Long = System.currentTimeMillis(),
+        severity: String? = null,
+        clearSeverity: Boolean = false
+    ) {
+        val normalizedStatus = ReviewStatus.requireValid(status)
+        val normalizedSeverity = DefectSeverity.normalizeOrNull(severity)
+        if (clearSeverity && normalizedSeverity != null) {
+            throw IllegalArgumentException("Cannot provide severity while clearSeverity is true")
+        }
+        ReviewAuditHelper.validateClassificationInputs(finalClassId, reviewerClass)
+        reviewMutex.withLock {
+            runInTransaction {
+                val existing = eventDao.getEventById(eventId) ?: return@runInTransaction
+                val plan = ReviewAuditHelper.planUpdate(
+                    existing = existing, normalizedStatus = normalizedStatus, reviewerClass = reviewerClass,
+                    notes = notes, finalClassId = finalClassId, reviewerLabel = reviewerLabel,
+                    reviewedAt = reviewedAt, normalizedSeverity = normalizedSeverity, clearSeverity = clearSeverity
+                )
+                if (!plan.hasEventChanges) return@runInTransaction
+                eventDao.updateReviewDetails(
+                    eventId = eventId, status = plan.status, finalClassId = plan.finalClassId,
+                    reviewerClass = plan.reviewerClass, notes = plan.notes, reviewedAt = reviewedAt
+                )
+                if (plan.severityChanged) {
+                    eventDao.updateSeverity(eventId, plan.severity, reviewedAt)
+                }
+                reviewActionDao?.let { dao -> plan.actions.forEach { dao.insertAction(it) } }
+            }
         }
     }
 
+    suspend fun updateSeverity(
+        eventId: Long,
+        severity: String?,
+        reviewerLabel: String? = null,
+        note: String? = null,
+        reviewedAt: Long = System.currentTimeMillis()
+    ) {
+        val normalized = DefectSeverity.normalizeOrNull(severity)
+        reviewMutex.withLock {
+            runInTransaction {
+                val existing = eventDao.getEventById(eventId) ?: return@runInTransaction
+                if (normalized == existing.severity) return@runInTransaction
+                eventDao.updateSeverity(eventId, normalized, reviewedAt)
+                reviewActionDao?.insertAction(
+                    ReviewAuditHelper.createSeverityAction(existing, normalized, reviewerLabel, note, reviewedAt)
+                )
+            }
+        }
+    }
+
+    suspend fun deleteSession(sessionId: String) {
+        val filePaths = eventDao.getEventsForSessionOnce(sessionId).flatMap { listOfNotNull(it.evidencePath, it.originalEvidencePath) }
+        sessionDao.deleteSessionById(sessionId)
+        runCatching { evidenceStorage?.deleteSessionEvidence(sessionId, filePaths) }
+    }
+
+    private suspend fun <T> runInTransaction(block: suspend () -> T): T =
+        if (database != null) database.withTransaction(block) else block()
+
     fun getAllSessions(): Flow<List<ScanSessionEntity>> = sessionDao.getAllSessions()
-
+    suspend fun getSessionById(sessionId: String): ScanSessionEntity? = sessionDao.getSessionById(sessionId)
     fun getEventsForSession(sessionId: String): Flow<List<DetectionEventEntity>> = eventDao.getEventsForSession(sessionId)
-
     fun getAllEvents(): Flow<List<DetectionEventEntity>> = eventDao.getAllEvents()
+    fun getEventsByReviewStatus(status: String): Flow<List<DetectionEventEntity>> =
+        eventDao.getEventsByReviewStatus(ReviewStatus.requireValid(status))
+    fun getEventsByReviewStatus(status: ReviewStatus): Flow<List<DetectionEventEntity>> =
+        eventDao.getEventsByReviewStatus(status.name)
+    fun getEventByIdFlow(eventId: Long): Flow<DetectionEventEntity?> = eventDao.getEventByIdFlow(eventId)
+    fun getReviewActionsForEvent(eventId: Long): Flow<List<ReviewActionEntity>> =
+        reviewActionDao?.getActionsForEvent(eventId) ?: emptyFlow()
 }

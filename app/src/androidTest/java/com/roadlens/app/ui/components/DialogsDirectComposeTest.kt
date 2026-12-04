@@ -224,6 +224,8 @@ class DialogsDirectComposeTest {
                 capturedAt = 1700000020000L,
                 classId = 1,
                 className = "Longitudinal Crack",
+                finalClassId = 2,
+                reviewerClass = "Alligator Crack",
                 confidence = 0.78f,
                 left = 20f,
                 top = 20f,
@@ -250,7 +252,7 @@ class DialogsDirectComposeTest {
             assertTrue(ComposeSemanticsTestHelper.hasText("Pothole"))
             assertTrue(ComposeSemanticsTestHelper.hasText("GPS: 12.97160, 77.59460"))
             assertTrue(ComposeSemanticsTestHelper.hasText("92%"))
-            assertTrue(ComposeSemanticsTestHelper.hasText("Longitudinal Crack"))
+            assertTrue(ComposeSemanticsTestHelper.hasText("Alligator Crack"))
             assertTrue(ComposeSemanticsTestHelper.hasText("GPS: N/A, N/A"))
             assertTrue(ComposeSemanticsTestHelper.hasText("78%"))
             assertTrue(ComposeSemanticsTestHelper.hasText("Export Session CSV"))
@@ -393,13 +395,16 @@ class DialogsDirectComposeTest {
                 assertTrue(ComposeSemanticsTestHelper.hasText("Original"))
                 assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Original"))
             }
-            ComposeSemanticsTestHelper.waitForIdle()
+            assertTrue(ComposeSemanticsTestHelper.waitUntilContentDescription(activityRule, "Original frame"))
 
             // Delete original file & clear memory cache to verify safe fallback message on missing file
             File(origFilePath!!).delete()
             EvidenceImageLoader.clearCache()
             activityRule.scenario.onActivity {
                 assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Annotated"))
+            }
+            assertTrue(ComposeSemanticsTestHelper.waitUntilContentDescription(activityRule, "Annotated frame"))
+            activityRule.scenario.onActivity {
                 assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Original"))
             }
             assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Evidence image unavailable on device."))

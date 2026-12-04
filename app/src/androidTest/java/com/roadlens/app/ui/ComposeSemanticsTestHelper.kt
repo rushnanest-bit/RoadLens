@@ -38,6 +38,26 @@ object ComposeSemanticsTestHelper {
         return false
     }
 
+    fun waitUntilContentDescription(
+        activityRule: androidx.test.ext.junit.rules.ActivityScenarioRule<*>,
+        description: String,
+        timeoutMs: Long = 3000L
+    ): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            waitForIdle()
+            var found = false
+            activityRule.scenario.onActivity {
+                found = collectAllSemanticsNodes(useUnmergedTree = true).any { node ->
+                    node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains(description)
+                }
+            }
+            if (found) return true
+            Thread.sleep(50L)
+        }
+        return false
+    }
+
     fun waitUntilTextGone(
         activityRule: androidx.test.ext.junit.rules.ActivityScenarioRule<*>,
         text: String,

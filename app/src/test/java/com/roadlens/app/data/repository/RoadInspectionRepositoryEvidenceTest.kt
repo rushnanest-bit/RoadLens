@@ -50,10 +50,28 @@ class RoadInspectionRepositoryEvidenceTest {
         override suspend fun getEventsForSessionOnce(sessionId: String): List<DetectionEventEntity> =
             events.filter { it.sessionId == sessionId }
         override fun getAllEvents(): Flow<List<DetectionEventEntity>> = flow { emit(events.toList()) }
+        override fun getEventsByReviewStatusRaw(status: String): Flow<List<DetectionEventEntity>> =
+            flow { emit(events.filter { it.reviewStatus == status }) }
+        override fun getEventByIdFlow(eventId: Long): Flow<DetectionEventEntity?> =
+            flow { emit(events.firstOrNull { it.eventId == eventId }) }
+        override suspend fun getEventById(eventId: Long): DetectionEventEntity? =
+            events.firstOrNull { it.eventId == eventId }
         override fun getTotalHazardsCount(): Flow<Int> = flow { emit(events.size) }
         override fun getPotholesCount(): Flow<Int> = flow { emit(events.count { it.classId == 3 }) }
         override fun getPendingReviewCount(): Flow<Int> = flow { emit(events.count { it.reviewStatus == "PENDING" }) }
         override suspend fun updateReviewStatus(eventId: Long, status: String, reviewerClass: String?, notes: String?) = Unit
+        override suspend fun updateReviewDetails(
+            eventId: Long,
+            status: String,
+            finalClassId: Int?,
+            reviewerClass: String?,
+            notes: String?,
+            reviewedAt: Long
+        ) = Unit
+        override suspend fun updateSeverity(eventId: Long, severity: String?, reviewedAt: Long) = Unit
+        override suspend fun deleteEventById(eventId: Long) {
+            events.removeAll { it.eventId == eventId }
+        }
         fun cascadeDeleteFor(sessionId: String) {
             if (sessionDao.sessions.none { it.sessionId == sessionId }) {
                 events.removeAll { it.sessionId == sessionId }

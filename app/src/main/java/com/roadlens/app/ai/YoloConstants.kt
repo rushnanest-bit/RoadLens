@@ -1,6 +1,7 @@
 package com.roadlens.app.ai
 
 import android.graphics.Color
+import com.roadlens.app.domain.model.RoadDefectClass
 
 /**
  * Constants and hyperparameters for YOLO11n road damage perception.
@@ -22,12 +23,7 @@ object YoloConstants {
     const val IOU_THRESHOLD = 0.45f
 
     /** Standard road distress classification labels (Japan Road Maintenance / RDD standard). */
-    val CLASS_NAMES = listOf(
-        "Longitudinal Crack (D00)",
-        "Transverse Crack (D10)",
-        "Alligator Crack (D20)",
-        "Pothole (D40)"
-    )
+    val CLASS_NAMES: List<String> = RoadDefectClass.CLASS_NAMES
 
     /** Distinctive high-contrast visual colors for overlaying defect bounding boxes. */
     val CLASS_COLORS = listOf(
