@@ -1,6 +1,8 @@
 package com.roadlens.app.ai
 
+import ai.onnxruntime.OnnxJavaType
 import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OnnxValue
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
@@ -26,7 +28,7 @@ class OnnxYoloDetector(context: Context) : RoadDefectDetector {
     private val postprocessor = YoloPostprocessor()
     private val annotationDrawer = YoloAnnotationDrawer()
 
-    private val reusablePredictions = FloatArray((CLASS_COUNT + 4) * CANDIDATE_COUNT)
+    private val reusablePredictions = FloatArray(EXPECTED_PREDICTION_COUNT)
     private val inferenceLock = Any()
 
     init {
@@ -63,27 +65,20 @@ class OnnxYoloDetector(context: Context) : RoadDefectDetector {
 
     private fun runInference(inputData: FloatArray): FloatArray? {
         val currentSession = session ?: return null
+        val inputName = currentSession.inputNames.firstOrNull() ?: return null
         val tensor = OnnxTensor.createTensor(
             environment,
             FloatBuffer.wrap(inputData),
-            longArrayOf(1, 3, INPUT_SIZE.toLong(), INPUT_SIZE.toLong())
+            longArrayOf(1L, 3L, INPUT_SIZE.toLong(), INPUT_SIZE.toLong())
         )
 
         try {
-            val results = currentSession.run(mapOf(currentSession.inputNames.first() to tensor))
+            val results = currentSession.run(mapOf(inputName to tensor))
             try {
-                @Suppress("UNCHECKED_CAST")
-                val output = results[0].value as Array<Array<FloatArray>>
-                val predictions = output[0]
-
-                for (channel in 0 until (CLASS_COUNT + 4)) {
-                    predictions[channel].copyInto(
-                        reusablePredictions,
-                        channel * CANDIDATE_COUNT
-                    )
+                if (results.size() == 0) {
+                    throw IllegalStateException("ONNX Runtime returned empty output result")
                 }
-
-                return reusablePredictions
+                return extractPredictions(results[0], reusablePredictions)
             } finally {
                 results.close()
             }
@@ -96,5 +91,58 @@ class OnnxYoloDetector(context: Context) : RoadDefectDetector {
 
     override fun close() {
         session?.close()
+    }
+
+    companion object {
+        internal const val CHANNEL_COUNT = CLASS_COUNT + 4
+        internal const val EXPECTED_PREDICTION_COUNT = CHANNEL_COUNT * CANDIDATE_COUNT
+        internal val EXPECTED_OUTPUT_SHAPE = longArrayOf(
+            1L,
+            CHANNEL_COUNT.toLong(),
+            CANDIDATE_COUNT.toLong()
+        )
+
+        internal fun extractPredictions(
+            outputValue: OnnxValue,
+            destination: FloatArray
+        ): FloatArray {
+            val tensor = outputValue as? OnnxTensor
+                ?: throw IllegalStateException(
+                    "Expected OnnxTensor output, but received ${outputValue.type}"
+                )
+            val info = tensor.info
+            if (info.type != OnnxJavaType.FLOAT) {
+                throw IllegalStateException(
+                    "Expected FLOAT ONNX output tensor, but received ${info.type}"
+                )
+            }
+            val shape = info.shape
+            if (!shape.contentEquals(EXPECTED_OUTPUT_SHAPE)) {
+                throw IllegalStateException(
+                    "Unexpected ONNX output tensor shape ${shape.contentToString()}, expected ${EXPECTED_OUTPUT_SHAPE.contentToString()}"
+                )
+            }
+            val floatBuffer = tensor.floatBuffer
+                ?: throw IllegalStateException("ONNX output tensor did not provide a FloatBuffer")
+            return copyFloatBufferSafely(floatBuffer, destination, EXPECTED_PREDICTION_COUNT)
+        }
+
+        internal fun copyFloatBufferSafely(
+            source: FloatBuffer,
+            destination: FloatArray,
+            expectedCount: Int = EXPECTED_PREDICTION_COUNT
+        ): FloatArray {
+            require(destination.size >= expectedCount) {
+                "Destination array too small: ${destination.size}, expected at least $expectedCount"
+            }
+            val duplicate = source.duplicate()
+            if (duplicate.remaining() < expectedCount) {
+                throw IllegalStateException(
+                    "ONNX output FloatBuffer too small: remaining=${duplicate.remaining()}, expected=$expectedCount"
+                )
+            }
+            duplicate.get(destination, 0, expectedCount)
+            return destination
+        }
     }
 }

@@ -2,6 +2,7 @@ package com.roadlens.app.ui.viewmodel
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.core.graphics.createBitmap
 import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -109,7 +110,7 @@ class ScanViewModelEvidenceInstrumentedTest {
         vm.startCameraScan("KA-99-AA-1111", "Hub")
         val sid = awaitActiveSessionId(vm)
 
-        val frame = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888)
+        val frame = createBitmap(64, 48)
         vm.processCameraFrame(listOf(pothole(), crack()), 5_000L, 12.9716, 77.5946, 8f, frame, gpsTimestampMs = 4_500L)
 
         val events = awaitEvents(sid, 2)
@@ -132,20 +133,20 @@ class ScanViewModelEvidenceInstrumentedTest {
         val repo = RoadInspectionRepository(db, evidenceStorage = storage)
         val vm = createTrackedViewModel(repo, storage)
 
-        val inactiveFrame = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        val inactiveFrame = createBitmap(32, 32)
         vm.processCameraFrame(listOf(pothole()), 1_000L, null, null, null, inactiveFrame)
         assertTrue(inactiveFrame.isRecycled)
 
         vm.startCameraScan("KA-01", "Depot")
         val sid = awaitActiveSessionId(vm)
 
-        val acceptedFrame = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        val acceptedFrame = createBitmap(32, 32)
         vm.processCameraFrame(listOf(pothole()), 2_000L, null, null, null, acceptedFrame)
         awaitEvents(sid, 1)
         repeat(40) { if (!acceptedFrame.isRecycled) delay(25) }
         assertTrue(acceptedFrame.isRecycled)
 
-        val dupFrame = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        val dupFrame = createBitmap(32, 32)
         vm.processCameraFrame(listOf(pothole()), 3_000L, null, null, null, dupFrame)
         assertTrue(dupFrame.isRecycled)
 
@@ -175,7 +176,7 @@ class ScanViewModelEvidenceInstrumentedTest {
         vm.startCameraScan("KA-02", "North")
         val sid = awaitActiveSessionId(vm)
 
-        val frame = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+        val frame = createBitmap(48, 48)
         vm.processCameraFrame(listOf(pothole()), 6_000L, null, null, null, frame)
 
         val events = awaitEvents(sid, 1)
@@ -220,7 +221,7 @@ class ScanViewModelEvidenceInstrumentedTest {
         val repo = RoadInspectionRepository(injectedSessionDao = db.scanSessionDao(), injectedEventDao = failingEventDao, evidenceStorage = storage)
         val coordinator = LiveEvidenceCoordinator(repo, storage)
 
-        val frame = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+        val frame = createBitmap(48, 48)
         var recycleCount = 0
         coordinator.persistAcceptedEvidence(
             sessionId = "sess-dbfail",
@@ -276,7 +277,7 @@ class ScanViewModelEvidenceInstrumentedTest {
         val repo = RoadInspectionRepository(injectedSessionDao = db.scanSessionDao(), injectedEventDao = blockingEventDao, evidenceStorage = storage)
         val coordinator = LiveEvidenceCoordinator(repo, storage)
 
-        val frame = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+        val frame = createBitmap(48, 48)
         var recycleCount = 0
         var caughtCancel = false
 

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
+import androidx.core.content.IntentCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.roadlens.app.data.local.entity.DetectionEventEntity
@@ -65,16 +66,18 @@ class ReportExportHelperInstrumentedTest {
         assertEquals(Intent.ACTION_CHOOSER, chooserIntent?.action)
         assertEquals("Share Inspection Report via", chooserIntent?.getCharSequenceExtra(Intent.EXTRA_TITLE))
 
-        @Suppress("DEPRECATION")
-        val targetIntent = chooserIntent?.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+        val targetIntent = chooserIntent?.let {
+            IntentCompat.getParcelableExtra(it, Intent.EXTRA_INTENT, Intent::class.java)
+        }
         assertNotNull(targetIntent)
         assertEquals(Intent.ACTION_SEND, targetIntent?.action)
         assertEquals("text/csv", targetIntent?.type)
         assertEquals("RoadLens Road Inspection Report", targetIntent?.getStringExtra(Intent.EXTRA_SUBJECT))
         assertTrue((targetIntent?.flags ?: 0) and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
 
-        @Suppress("DEPRECATION")
-        val streamUri = targetIntent?.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        val streamUri = targetIntent?.let {
+            IntentCompat.getParcelableExtra(it, Intent.EXTRA_STREAM, Uri::class.java)
+        }
         assertNotNull(streamUri)
         assertEquals("${baseContext.packageName}.fileprovider", streamUri?.authority)
         assertTrue(streamUri?.path?.contains("exports/roadlens_inspection_report_") == true)
@@ -113,8 +116,9 @@ class ReportExportHelperInstrumentedTest {
             subject = ReportExportHelper.sessionShareSubject(session)
         )
 
-        @Suppress("DEPRECATION")
-        val targetIntent = capturedIntent?.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+        val targetIntent = capturedIntent?.let {
+            IntentCompat.getParcelableExtra(it, Intent.EXTRA_INTENT, Intent::class.java)
+        }
         assertEquals("RoadLens Session Report - Truck-09", targetIntent?.getStringExtra(Intent.EXTRA_SUBJECT))
 
         val exportedFiles = exportDir.listFiles()?.filter { it.name.endsWith(".csv") }.orEmpty()

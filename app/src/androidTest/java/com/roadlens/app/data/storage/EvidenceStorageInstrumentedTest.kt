@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import androidx.core.graphics.createBitmap
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.roadlens.app.domain.model.RoadDetection
@@ -45,7 +46,7 @@ class EvidenceStorageInstrumentedTest {
     @Test
     fun testSaveDetectionEvidence_producesDistinctOriginalAndAnnotatedJpegsWithoutRecyclingInput() = runBlocking {
         val storage = LocalEvidenceStorage(rootDir = testRootDir)
-        val inputBitmap = Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888).apply {
+        val inputBitmap = createBitmap(640, 480).apply {
             Canvas(this).drawColor(Color.DKGRAY)
         }
         val detections = listOf(
@@ -94,7 +95,7 @@ class EvidenceStorageInstrumentedTest {
                 }
             }
         )
-        val inputBitmap = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888)
+        val inputBitmap = createBitmap(320, 240)
         val detections = listOf(RoadDetection(3, "Pothole", 0.9f, 20f, 20f, 100f, 100f, 320, 240))
 
         val paths = storage.saveDetectionEvidence("sess-partial", inputBitmap, detections, 5000L)

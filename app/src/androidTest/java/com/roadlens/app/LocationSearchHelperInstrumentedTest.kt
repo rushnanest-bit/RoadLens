@@ -2,34 +2,50 @@ package com.roadlens.app
 
 import android.content.Context
 import android.location.Address
+import android.os.Build
 import android.security.NetworkSecurityPolicy
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.roadlens.app.ui.screens.Api33Geocoder
 import com.roadlens.app.ui.screens.LocationSearchHelper
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.IOException
 import java.net.ServerSocket
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlin.time.Duration.Companion.seconds
 
 /**
- * Instrumented test for LocationSearchHelper geocoding and local fallback handling.
+ * Instrumented test for LocationSearchHelper geocoding, API 29-32 / API 33+ routing,
+ * cancellation safety, duplicate callback protection, and local fallback handling.
  */
 @RunWith(AndroidJUnit4::class)
 class LocationSearchHelperInstrumentedTest {
 
-    private inline fun withLocalHttpServer(statusLine: String, body: String, block: (baseUrl: String) -> Unit) {
+    private inline fun withLocalHttpServer(
+        statusLine: String,
+        body: String,
+        requestCounter: AtomicInteger? = null,
+        block: (baseUrl: String) -> Unit
+    ) {
         ServerSocket(0).use { server ->
             val t = thread(start = true) {
                 runCatching {
                     server.accept().use { socket ->
+                        requestCounter?.incrementAndGet()
                         val reader = socket.getInputStream().bufferedReader()
                         var line = reader.readLine()
                         while (!line.isNullOrEmpty()) {
@@ -45,8 +61,12 @@ class LocationSearchHelperInstrumentedTest {
                     }
                 }
             }
-            block("http://127.0.0.1:${server.localPort}/search")
-            t.join(2000)
+            try {
+                block("http://127.0.0.1:${server.localPort}/search")
+            } finally {
+                runCatching { server.close() }
+                t.join(2000)
+            }
         }
     }
 
@@ -158,6 +178,244 @@ class LocationSearchHelperInstrumentedTest {
                 nominatimBaseUrl = url
             )
             assertNull(result)
+        }
+    }
+
+    @Test
+    fun testSearchLocation_api29To32CompatibilityPathAndFallback() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val legacyAddress = Address(Locale.US).apply {
+            featureName = "Brigade Road"
+            latitude = 12.9718
+            longitude = 77.6068
+        }
+        var legacyCalls = 0
+        val api29Result = LocationSearchHelper.searchLocationInternal(
+            context = context,
+            query = "Brigade Road",
+            sdkInt = Build.VERSION_CODES.Q,
+            api33Runner = { _, _ -> fail("API 33+ path must not run on API 29"); null },
+            legacyRunner = { _, _ ->
+                legacyCalls++
+                listOf(legacyAddress)
+            }
+        )
+        assertEquals(1, legacyCalls)
+        assertEquals("Brigade Road", api29Result?.title)
+        assertEquals(12.9718, api29Result!!.latitude, 0.0001)
+
+        withLocalHttpServer(
+            "200 OK",
+            """[{"lat":"12.9352","lon":"77.6245","name":"Koramangala"}]"""
+        ) { url ->
+            val api32Fallback = LocationSearchHelper.searchLocationInternal(
+                context = context,
+                query = "Koramangala",
+                sdkInt = Build.VERSION_CODES.S_V2,
+                api33Runner = { _, _ -> fail("API 33+ path must not run on API 32"); null },
+                legacyRunner = { _, _ -> throw IOException("Legacy Geocoder offline") },
+                nominatimBaseUrl = url
+            )
+            assertEquals("Koramangala", api32Fallback?.title)
+            assertEquals(12.9352, api32Fallback!!.latitude, 0.0001)
+        }
+    }
+
+    @Test
+    fun testSearchLocation_api33AsyncCallbackSuccessEmptyAndErrorFallback() = runBlocking {
+        assertTrue(
+            "Expected API 33+ test device",
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val asyncAddress = Address(Locale.US).apply {
+                featureName = "Indiranagar"
+                latitude = 12.9784
+                longitude = 77.6408
+            }
+
+            // 1. Async onGeocode success on background thread
+            val success = LocationSearchHelper.searchLocationInternal(
+                context = context,
+                query = "Indiranagar",
+                sdkInt = Build.VERSION_CODES.TIRAMISU,
+                api33Runner = { _, q ->
+                    Api33Geocoder.awaitGeocodeListener(q) { _, listener ->
+                        thread(start = true) {
+                            Thread.sleep(20)
+                            listener.onGeocode(listOf(asyncAddress))
+                        }
+                    }
+                },
+                legacyRunner = { _, _ -> fail("Legacy path must not run on API 33+"); null }
+            )
+            assertEquals("Indiranagar", success?.title)
+            assertEquals(12.9784, success!!.latitude, 0.0001)
+
+            // 2. Async onGeocode(emptyList()) falls back to Nominatim
+            withLocalHttpServer(
+                "200 OK",
+                """[{"lat":"12.9279","lon":"77.6271","name":"HSR Layout"}]"""
+            ) { url ->
+                val emptyFallback = LocationSearchHelper.searchLocationInternal(
+                    context = context,
+                    query = "HSR Layout",
+                    sdkInt = Build.VERSION_CODES.TIRAMISU,
+                    api33Runner = { _, q ->
+                        Api33Geocoder.awaitGeocodeListener(q) { _, listener ->
+                            thread(start = true) { listener.onGeocode(emptyList()) }
+                        }
+                    },
+                    nominatimBaseUrl = url
+                )
+                assertEquals("HSR Layout", emptyFallback?.title)
+            }
+
+            // 3. Async onError falls back to Nominatim
+            withLocalHttpServer(
+                "200 OK",
+                """[{"lat":"12.9698","lon":"77.7500","name":"Whitefield"}]"""
+            ) { url ->
+                val errorFallback = LocationSearchHelper.searchLocationInternal(
+                    context = context,
+                    query = "Whitefield",
+                    sdkInt = Build.VERSION_CODES.TIRAMISU,
+                    api33Runner = { _, q ->
+                        Api33Geocoder.awaitGeocodeListener(q) { _, listener ->
+                            thread(start = true) { listener.onError("Backend unavailable") }
+                        }
+                    },
+                    nominatimBaseUrl = url
+                )
+                assertEquals("Whitefield", errorFallback?.title)
+            }
+
+            // 4. Synchronous exception from requestAddresses falls back to Nominatim
+            withLocalHttpServer(
+                "200 OK",
+                """[{"lat":"13.0358","lon":"77.5970","name":"Hebbal"}]"""
+            ) { url ->
+                val syncThrowFallback = LocationSearchHelper.searchLocationInternal(
+                    context = context,
+                    query = "Hebbal",
+                    sdkInt = Build.VERSION_CODES.TIRAMISU,
+                    api33Runner = { _, q ->
+                        Api33Geocoder.awaitGeocodeListener(q) { _, _ ->
+                            throw IllegalArgumentException("Invalid query")
+                        }
+                    },
+                    nominatimBaseUrl = url
+                )
+                assertEquals("Hebbal", syncThrowFallback?.title)
+            }
+        }
+    }
+
+    @Test
+    fun testSearchLocation_api33DuplicateCallbackProtection() = runBlocking {
+        assertTrue(
+            "Expected API 33+ test device",
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val first = Address(Locale.US).apply {
+                featureName = "First Match"
+                latitude = 12.90
+                longitude = 77.50
+            }
+            val second = Address(Locale.US).apply {
+                featureName = "Second Match"
+                latitude = 13.10
+                longitude = 77.70
+            }
+
+            // Duplicate onGeocode -> keeps first, ignores second
+            val dupGeocode = Api33Geocoder.awaitGeocodeListener("q") { _, listener ->
+                listener.onGeocode(listOf(first))
+                listener.onGeocode(listOf(second))
+            }
+            assertEquals("First Match", dupGeocode?.single()?.featureName)
+
+            // onGeocode followed by onError -> keeps first, ignores onError
+            val geocodeThenError = Api33Geocoder.awaitGeocodeListener("q") { _, listener ->
+                listener.onGeocode(listOf(first))
+                listener.onError("Late error")
+            }
+            assertEquals("First Match", geocodeThenError?.single()?.featureName)
+
+            // onError followed by onGeocode -> keeps null from onError, ignores late onGeocode
+            val errorThenGeocode = Api33Geocoder.awaitGeocodeListener("q") { _, listener ->
+                listener.onError("Early error")
+                listener.onGeocode(listOf(second))
+            }
+            assertNull(errorThenGeocode)
+        }
+    }
+
+    @Test
+    fun testSearchLocation_cancellationPropagatesAndSkipsFallbackAndIgnoresLateCallback() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        // 1. Direct CancellationException in geocodeLookup must propagate and never call Nominatim
+        val directFallbackCalls = AtomicInteger(0)
+        withLocalHttpServer("200 OK", """[{"lat":"12.0","lon":"77.0","name":"ShouldNotHit"}]""", directFallbackCalls) { url ->
+            var caughtCancel = false
+            try {
+                LocationSearchHelper.searchLocationWithProviders(
+                    query = "Cancel Direct",
+                    geocodeLookup = { throw CancellationException("Cancelled") },
+                    nominatimBaseUrl = url
+                )
+            } catch (_: CancellationException) {
+                caughtCancel = true
+            }
+            assertTrue(caughtCancel)
+        }
+        assertEquals(0, directFallbackCalls.get())
+
+        // 2. Cancelling suspended API 33+ GeocodeListener wait must not hit Nominatim and ignores late callback
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val nominatimCalls = AtomicInteger(0)
+            val listenerRegistered = CompletableDeferred<android.location.Geocoder.GeocodeListener>()
+            val finishedWithException = CompletableDeferred<Throwable?>()
+
+            withLocalHttpServer("200 OK", """[{"lat":"12.0","lon":"77.0","name":"ShouldNotHit"}]""", nominatimCalls) { url ->
+                val job = launch {
+                    try {
+                        LocationSearchHelper.searchLocationInternal(
+                            context = context,
+                            query = "Cancel Suspended",
+                            sdkInt = Build.VERSION_CODES.TIRAMISU,
+                            api33Runner = { _, q ->
+                                Api33Geocoder.awaitGeocodeListener(q) { _, listener ->
+                                    listenerRegistered.complete(listener)
+                                }
+                            },
+                            nominatimBaseUrl = url
+                        )
+                        finishedWithException.complete(null)
+                    } catch (t: Throwable) {
+                        finishedWithException.complete(t)
+                    }
+                }
+
+                val capturedListener = withTimeout(2.seconds) { listenerRegistered.await() }
+                job.cancel()
+                job.join()
+
+                val lateAddress = Address(Locale.US).apply {
+                    featureName = "Late"
+                    latitude = 12.5
+                    longitude = 77.5
+                }
+                // Late callbacks after cancellation must not throw
+                capturedListener.onGeocode(listOf(lateAddress))
+                capturedListener.onError("Late error after cancel")
+
+                assertTrue(finishedWithException.await() is CancellationException)
+            }
+            assertEquals(0, nominatimCalls.get())
         }
     }
 }

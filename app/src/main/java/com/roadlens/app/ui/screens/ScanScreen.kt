@@ -8,8 +8,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -54,8 +54,7 @@ fun ScanScreen(
             .padding(16.dp)
     ) {
         // Operational Mode Selector: Live Fleet Scan vs. Dataset Lab
-        @Suppress("DEPRECATION")
-        TabRow(
+        PrimaryTabRow(
             selectedTabIndex = uiState.operationalMode.ordinal,
             containerColor = Color.White,
             contentColor = brandNavy,

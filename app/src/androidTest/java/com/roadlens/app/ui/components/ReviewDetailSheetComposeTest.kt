@@ -1,9 +1,9 @@
 package com.roadlens.app.ui.components
 
-import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.core.graphics.createBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.room.Room
 import androidx.test.ext.junit.rules.ActivityScenarioRule
@@ -54,7 +54,7 @@ class ReviewDetailSheetComposeTest {
             EvidenceImageLoader.clearCache()
             rootDir = File(activity.cacheDir, "rev_stage2a_${System.nanoTime()}").apply { mkdirs() }
             val storage = LocalEvidenceStorage(rootDir = rootDir, ioDispatcher = Dispatchers.Unconfined)
-            val bmp = Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.DKGRAY) }
+            val bmp = createBitmap(640, 480).apply { eraseColor(Color.DKGRAY) }
             val dets = listOf(
                 RoadDetection(0, "Longitudinal Crack (D00)", 0.91f, 40f, 50f, 260f, 220f, 640, 480),
                 RoadDetection(2, "Alligator Crack (D20)", 0.79f, 300f, 180f, 540f, 390f, 640, 480)

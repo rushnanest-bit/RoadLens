@@ -4,8 +4,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.roadlens.app.ai.OnnxYoloDetector
 import com.roadlens.app.ai.RoadDefectDetector
 import com.roadlens.app.data.local.RoadLensDatabase
@@ -31,31 +31,26 @@ class MainActivity : ComponentActivity() {
     private lateinit var repository: RoadInspectionRepository
 
     private val scanViewModel: ScanViewModel by viewModels {
-        object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                ScanViewModel(yoloDetector, repository, evidenceStorage) as T
+        viewModelFactory {
+            initializer { ScanViewModel(yoloDetector, repository, evidenceStorage) }
         }
     }
 
     private val mapViewModel: MapViewModel by viewModels {
-        object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = MapViewModel(repository) as T
+        viewModelFactory {
+            initializer { MapViewModel(repository) }
         }
     }
 
     private val reportViewModel: ReportViewModel by viewModels {
-        object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = ReportViewModel(repository) as T
+        viewModelFactory {
+            initializer { ReportViewModel(repository) }
         }
     }
 
     private val reviewViewModel: ReviewViewModel by viewModels {
-        object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = ReviewViewModel(repository) as T
+        viewModelFactory {
+            initializer { ReviewViewModel(repository) }
         }
     }
 

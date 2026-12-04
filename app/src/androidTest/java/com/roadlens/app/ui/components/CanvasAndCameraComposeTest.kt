@@ -9,6 +9,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.createBitmap
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.roadlens.app.ai.RoadDefectDetector
@@ -89,19 +90,19 @@ class CanvasAndCameraComposeTest {
         assertNull(processCameraFrameBitmap(null, 0, recordingDetector))
         assertEquals(0, detectorCalls)
 
-        val unrotated = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)
+        val unrotated = createBitmap(80, 40)
         val unrotatedResult = processCameraFrameBitmap(unrotated, 0, recordingDetector)
         assertEquals(sampleDetections, unrotatedResult)
         assertEquals(80 to 40, capturedSize)
         assertTrue(unrotated.isRecycled)
 
-        val rotated90 = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)
+        val rotated90 = createBitmap(80, 40)
         val rotatedResult = processCameraFrameBitmap(rotated90, 90, recordingDetector)
         assertEquals(sampleDetections, rotatedResult)
         assertEquals(40 to 80, capturedSize)
         assertTrue(rotated90.isRecycled)
 
-        val rotated180 = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)
+        val rotated180 = createBitmap(80, 40)
         val rotated180Result = processCameraFrameBitmap(rotated180, 180, recordingDetector)
         assertNotNull(rotated180Result)
         assertEquals(80 to 40, capturedSize)
@@ -113,7 +114,7 @@ class CanvasAndCameraComposeTest {
             override fun detectOnly(bitmap: Bitmap): List<RoadDetection> = throw IllegalStateException("inference error")
             override fun close() {}
         }
-        val errorBitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        val errorBitmap = createBitmap(64, 64)
         val errorResult = processCameraFrameBitmap(errorBitmap, 0, failingDetector)
         assertNull(errorResult)
         assertTrue(errorBitmap.isRecycled)
@@ -202,7 +203,7 @@ class CanvasAndCameraComposeTest {
         }
 
         // 1. With detections & captureSnapshot=true: snapshot is non-null, upright (40x80 for 90 deg), not recycled, and raw is recycled
-        val raw90 = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)
+        val raw90 = createBitmap(80, 40)
         val analysisWithHit = analyzeCameraFrameWithSnapshot(raw90, 90, detWithHits, captureSnapshot = true)
         assertNotNull(analysisWithHit)
         assertTrue(raw90.isRecycled)
@@ -216,7 +217,7 @@ class CanvasAndCameraComposeTest {
         snap.recycle()
 
         // 2. With empty detections: snapshotBitmap must remain null (do not save every frame)
-        val rawEmpty = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888)
+        val rawEmpty = createBitmap(64, 48)
         val analysisEmpty = analyzeCameraFrameWithSnapshot(rawEmpty, 270, fakeDetector, captureSnapshot = true)
         assertNotNull(analysisEmpty)
         assertTrue(rawEmpty.isRecycled)

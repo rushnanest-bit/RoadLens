@@ -1,9 +1,9 @@
 package com.roadlens.app.ui.screens
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import androidx.core.graphics.createBitmap
 import org.maplibre.android.annotations.Icon
 import org.maplibre.android.annotations.IconFactory
 
@@ -45,7 +45,7 @@ object HazardMapIconHelper {
 
     private fun createPinIcon(context: Context, fillColor: Int): Icon {
         val size = 76
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(size, size)
         val canvas = Canvas(bitmap)
 
         val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -77,7 +77,7 @@ object HazardMapIconHelper {
 
     private fun createUserDotIcon(context: Context): Icon {
         val size = 64
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(size, size)
         val canvas = Canvas(bitmap)
 
         val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

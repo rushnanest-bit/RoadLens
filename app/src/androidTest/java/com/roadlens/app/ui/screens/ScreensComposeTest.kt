@@ -1,8 +1,8 @@
 package com.roadlens.app.ui.screens
 
-import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.core.graphics.createBitmap
 import androidx.room.Room
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -49,20 +49,6 @@ class ScreensComposeTest {
             activity.setContent {
                 RoadLensTheme {
                     SplashScreen()
-                }
-            }
-        }
-    }
-
-    @Test
-    fun testPlaceholderScreen_directComposition() {
-        activityRule.scenario.onActivity { activity ->
-            activity.setContent {
-                RoadLensTheme {
-                    PlaceholderScreen(
-                        title = "Analytics",
-                        description = "Detailed fleet reporting"
-                    )
                 }
             }
         }
@@ -307,7 +293,7 @@ class ScreensComposeTest {
         activityRule.scenario.onActivity { activity ->
             evidenceRoot = java.io.File(activity.cacheDir, "report_ev_${System.nanoTime()}").apply { mkdirs() }
             val storage = LocalEvidenceStorage(rootDir = evidenceRoot, ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined)
-            val bmp = Bitmap.createBitmap(80, 60, Bitmap.Config.ARGB_8888)
+            val bmp = createBitmap(80, 60)
             val det = RoadDetection(3, "Pothole", 0.90f, 10f, 10f, 50f, 50f, 80, 60)
             val paths = runBlocking { storage.saveDetectionEvidence("rep-snap-1", bmp, listOf(det), 2000L) }
             bmp.recycle()

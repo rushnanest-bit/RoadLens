@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
+import androidx.core.graphics.createBitmap
 import com.roadlens.app.ai.YoloConstants.INPUT_SIZE
 import kotlin.math.min
 
@@ -15,7 +16,7 @@ class YoloPreprocessor {
 
     private val reusablePixels = IntArray(INPUT_SIZE * INPUT_SIZE)
     private val reusableInput = FloatArray(3 * INPUT_SIZE * INPUT_SIZE)
-    private val reusableLetterboxBitmap = Bitmap.createBitmap(INPUT_SIZE, INPUT_SIZE, Bitmap.Config.ARGB_8888)
+    private val reusableLetterboxBitmap = createBitmap(INPUT_SIZE, INPUT_SIZE)
     private val letterboxCanvas = Canvas(reusableLetterboxBitmap)
     private val letterboxDstRect = Rect()
 

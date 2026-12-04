@@ -1,11 +1,11 @@
 package com.roadlens.app.ui.components
 
-import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.graphics.createBitmap
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.roadlens.app.data.local.entity.DetectionEventEntity
@@ -340,7 +340,7 @@ class DialogsDirectComposeTest {
             val dir = File(activity.cacheDir, "dialog_ev_${System.nanoTime()}").apply { mkdirs() }
             rootDir = dir
             val storage = LocalEvidenceStorage(rootDir = dir, ioDispatcher = Dispatchers.Unconfined)
-            val bmp = Bitmap.createBitmap(120, 90, Bitmap.Config.ARGB_8888)
+            val bmp = createBitmap(120, 90)
             val det = RoadDetection(3, "Pothole", 0.93f, 20f, 20f, 80f, 70f, 120, 90)
             val paths = runBlocking { storage.saveDetectionEvidence("sess-ev", bmp, listOf(det), 1700000010000L) }
             bmp.recycle()
