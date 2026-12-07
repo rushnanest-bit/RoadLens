@@ -1,3 +1,7 @@
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.process.CommandLineArgumentProvider
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -7,9 +11,9 @@ plugins {
 }
 
 class RoomSchemaArgProvider(
-    @get:org.gradle.api.tasks.OutputDirectory
+    @get:OutputDirectory
     val schemaDir: File
-) : org.gradle.process.CommandLineArgumentProvider {
+) : CommandLineArgumentProvider {
     override fun asArguments(): Iterable<String> = listOf("room.schemaLocation=${schemaDir.path}")
 }
 
@@ -35,6 +39,13 @@ android {
             enableUnitTestCoverage = true
             enableAndroidTestCoverage = true
         }
+        create("isolatedTest") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".isolatedtest"
+            matchingFallbacks += listOf("debug")
+            enableUnitTestCoverage = true
+            enableAndroidTestCoverage = true
+        }
         release {
             optimization {
                 enable = true
@@ -42,6 +53,7 @@ android {
             }
         }
     }
+    testBuildType = "isolatedTest"
     testOptions {
         unitTests {
             isReturnDefaultValues = true
@@ -57,15 +69,20 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
 
-    kotlin {
-        compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11)
-        }
-    }
     buildFeatures {
         compose = true
         buildConfig = true
     }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_11)
+    }
+}
+
+configurations.named("isolatedTestImplementation") {
+    extendsFrom(configurations.getByName("debugImplementation"))
 }
 
 ksp {
@@ -124,7 +141,9 @@ tasks.named<org.cyclonedx.gradle.CyclonedxDirectTask>("cyclonedxDirectBom") {
 }
 
 tasks.register<JacocoReport>("jacocoTestReport") {
-    dependsOn("testDebugUnitTest")
+    group = "verification"
+    description = "Generates JaCoCo coverage report for isolatedTest unit tests."
+    dependsOn("testIsolatedTestUnitTest")
 
     reports {
         xml.required.set(true)
@@ -148,20 +167,19 @@ tasks.register<JacocoReport>("jacocoTestReport") {
         "**/*\$WhenMappings*.*"
     )
 
-    val kotlinDebugClasses = fileTree(layout.buildDirectory.dir("intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")) {
+    val kotlinIsolatedTestClasses = fileTree(layout.buildDirectory.dir("intermediates/built_in_kotlinc/isolatedTest/compileIsolatedTestKotlin/classes")) {
         exclude(coverageExclusions)
     }
-    val javaDebugClasses = fileTree(layout.buildDirectory.dir("intermediates/javac/debug/compileDebugJavaWithJavac/classes")) {
+    val javaIsolatedTestClasses = fileTree(layout.buildDirectory.dir("intermediates/javac/isolatedTest/compileIsolatedTestJavaWithJavac/classes")) {
         exclude(coverageExclusions)
     }
 
     sourceDirectories.setFrom(files("$projectDir/src/main/java"))
-    classDirectories.setFrom(files(kotlinDebugClasses, javaDebugClasses))
+    classDirectories.setFrom(files(kotlinIsolatedTestClasses, javaIsolatedTestClasses))
     executionData.setFrom(fileTree(layout.buildDirectory) {
         include(
-            "outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec",
-            "jacoco/testDebugUnitTest.exec",
-            "outputs/code_coverage/debugAndroidTest/connected/**/*.ec"
+            "outputs/unit_test_code_coverage/isolatedTestUnitTest/testIsolatedTestUnitTest.exec",
+            "jacoco/testIsolatedTestUnitTest.exec"
         )
     })
 
@@ -192,7 +210,9 @@ tasks.register<JacocoReport>("jacocoTestReport") {
 }
 
 tasks.register<JacocoReport>("jacocoCombinedReport") {
-    dependsOn("testDebugUnitTest", "connectedDebugAndroidTest")
+    group = "verification"
+    description = "Generates combined JaCoCo coverage report for unit tests and isolatedTest instrumented tests."
+    dependsOn("testIsolatedTestUnitTest", "connectedIsolatedTestAndroidTest")
 
     reports {
         xml.required.set(true)
@@ -214,24 +234,24 @@ tasks.register<JacocoReport>("jacocoCombinedReport") {
         "**/*\$WhenMappings*.*"
     )
 
-    val kotlinDebugClasses = fileTree(layout.buildDirectory.dir("intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")) {
+    val kotlinIsolatedTestClasses = fileTree(layout.buildDirectory.dir("intermediates/built_in_kotlinc/isolatedTest/compileIsolatedTestKotlin/classes")) {
         exclude(coverageExclusions)
     }
-    val javaDebugClasses = fileTree(layout.buildDirectory.dir("intermediates/javac/debug/compileDebugJavaWithJavac/classes")) {
+    val javaIsolatedTestClasses = fileTree(layout.buildDirectory.dir("intermediates/javac/isolatedTest/compileIsolatedTestJavaWithJavac/classes")) {
         exclude(coverageExclusions)
     }
 
     sourceDirectories.setFrom(files("$projectDir/src/main/java"))
-    classDirectories.setFrom(files(kotlinDebugClasses, javaDebugClasses))
+    classDirectories.setFrom(files(kotlinIsolatedTestClasses, javaIsolatedTestClasses))
 
     val unitTestExecFiles = fileTree(layout.buildDirectory) {
         include(
-            "outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec",
-            "jacoco/testDebugUnitTest.exec"
+            "outputs/unit_test_code_coverage/isolatedTestUnitTest/testIsolatedTestUnitTest.exec",
+            "jacoco/testIsolatedTestUnitTest.exec"
         )
     }
     val instrumentedTestEcFiles = fileTree(layout.buildDirectory) {
-        include("outputs/code_coverage/debugAndroidTest/connected/**/*.ec")
+        include("outputs/code_coverage/isolatedTestAndroidTest/connected/**/*.ec")
     }
 
     executionData.setFrom(unitTestExecFiles + instrumentedTestEcFiles)
@@ -239,11 +259,14 @@ tasks.register<JacocoReport>("jacocoCombinedReport") {
     doFirst {
         val ecFiles = instrumentedTestEcFiles.files
         if (ecFiles.isEmpty()) {
-            throw GradleException("No Android instrumented coverage data (.ec) found. connectedDebugAndroidTest must execute on a connected device or emulator before generating jacocoCombinedReport.")
+            throw GradleException("No Android instrumented coverage data (.ec) found. connectedIsolatedTestAndroidTest must execute on a connected device or emulator before generating jacocoCombinedReport.")
         }
         val execFiles = unitTestExecFiles.files
         if (execFiles.isEmpty()) {
-            throw GradleException("No JVM unit test coverage data (.exec) found. testDebugUnitTest must execute before generating jacocoCombinedReport.")
+            throw GradleException("No JVM unit test coverage data (.exec) found. testIsolatedTestUnitTest must execute before generating jacocoCombinedReport.")
+        }
+        if (kotlinIsolatedTestClasses.files.isEmpty()) {
+            throw GradleException("No compiled isolatedTest Kotlin classes found for jacocoCombinedReport.")
         }
     }
 

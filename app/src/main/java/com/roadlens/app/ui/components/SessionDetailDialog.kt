@@ -35,6 +35,7 @@ fun SessionDetailDialog(
     detail: SessionDetailReport,
     onDismiss: () -> Unit,
     onExportCsv: () -> Unit = {},
+    onExportPdf: () -> Unit = {},
     onDeleteSession: (() -> Unit)? = null
 ) {
     val brandNavy = Color(0xFF0B1F3A)
@@ -95,7 +96,7 @@ fun SessionDetailDialog(
                         Text("No road defects recorded in this session.", fontSize = 13.sp, color = Color(0xFF9CA3AF))
                     }
                 } else {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f, fill = false)) {
                         items(detail.events, key = { it.eventId }) { ev ->
                             val chipColor = if (ev.effectiveClassId == 3) Color(0xFFFEE2E2) else Color(0xFFFEF3C7)
                             val textColor = if (ev.effectiveClassId == 3) Color(0xFF991B1B) else Color(0xFF92400E)
@@ -144,8 +145,35 @@ fun SessionDetailDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onExportCsv, colors = ButtonDefaults.buttonColors(containerColor = brandNavy), shape = RoundedCornerShape(10.dp)) {
-                Text("Export Session CSV", color = Color.White, fontWeight = FontWeight.SemiBold)
+            var exportMenuExpanded by remember { mutableStateOf(false) }
+            Box {
+                Button(
+                    onClick = { exportMenuExpanded = true },
+                    colors = ButtonDefaults.buttonColors(containerColor = brandNavy),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Export Report", color = Color.White, fontWeight = FontWeight.SemiBold)
+                }
+                DropdownMenu(
+                    expanded = exportMenuExpanded,
+                    onDismissRequest = { exportMenuExpanded = false },
+                    modifier = Modifier.background(Color.White)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Export as CSV", color = brandNavy, fontWeight = FontWeight.SemiBold, fontSize = 13.sp) },
+                        onClick = {
+                            exportMenuExpanded = false
+                            onExportCsv()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Export as PDF", color = brandNavy, fontWeight = FontWeight.SemiBold, fontSize = 13.sp) },
+                        onClick = {
+                            exportMenuExpanded = false
+                            onExportPdf()
+                        }
+                    )
+                }
             }
         },
         dismissButton = {

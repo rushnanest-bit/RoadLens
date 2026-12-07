@@ -2,6 +2,12 @@ package com.roadlens.app.ui.screens
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.roadlens.app.data.local.RoadLensDatabase
@@ -9,11 +15,13 @@ import com.roadlens.app.data.local.entity.DetectionEventEntity
 import com.roadlens.app.data.repository.RoadInspectionRepository
 import com.roadlens.app.domain.model.MapDefectFilter
 import com.roadlens.app.domain.model.MapStatusFilter
+import com.roadlens.app.ui.ComposeSemanticsTestHelper
 import com.roadlens.app.ui.theme.RoadLensTheme
 import com.roadlens.app.ui.viewmodel.MapViewModel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -52,6 +60,7 @@ class HazardMapScreenComposeTest {
             viewModel.setStatusFilter(MapStatusFilter.CONFIRMED)
             assertEquals(MapStatusFilter.CONFIRMED, viewModel.statusFilter.value)
         }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Potholes"))
     }
 
     @Test
@@ -90,6 +99,57 @@ class HazardMapScreenComposeTest {
 
             viewModel.selectHazard(null)
             assertNull(viewModel.selectedHazard.value)
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "All Hazards"))
+    }
+
+    @Test
+    fun testHazardMapScreen_tabSwitchTeardownAndRecreation() {
+        var showMap by mutableStateOf(true)
+        activityRule.scenario.onActivity { activity ->
+            val db = RoadLensDatabase.getInstance(activity)
+            val viewModel = MapViewModel(RoadInspectionRepository(db))
+            activity.setContent {
+                RoadLensTheme {
+                    if (showMap) {
+                        HazardMapScreen(viewModel = viewModel)
+                    } else {
+                        Text("Other Tab")
+                    }
+                }
+            }
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "All Hazards"))
+
+        activityRule.scenario.onActivity { showMap = false }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Other Tab"))
+
+        activityRule.scenario.onActivity { showMap = true }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "All Hazards"))
+    }
+
+    @Test
+    fun testHazardMapScreen_activityLifecycleTransitionsAndDestruction() {
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                MapLibre.getInstance(activity)
+                val db = RoadLensDatabase.getInstance(activity)
+                val viewModel = MapViewModel(RoadInspectionRepository(db))
+                activity.setContent {
+                    RoadLensTheme {
+                        HazardMapScreen(viewModel = viewModel)
+                    }
+                }
+            }
+            ComposeSemanticsTestHelper.waitForIdle()
+
+            scenario.moveToState(Lifecycle.State.STARTED)
+            ComposeSemanticsTestHelper.waitForIdle()
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            ComposeSemanticsTestHelper.waitForIdle()
+            scenario.moveToState(Lifecycle.State.CREATED)
+            ComposeSemanticsTestHelper.waitForIdle()
+            scenario.moveToState(Lifecycle.State.DESTROYED)
         }
     }
 }

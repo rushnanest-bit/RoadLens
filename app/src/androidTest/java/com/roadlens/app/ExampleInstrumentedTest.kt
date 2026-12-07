@@ -19,6 +19,8 @@ class ExampleInstrumentedTest {
     fun useAppContext() {
         // Context of the app under test.
         val appContext = InstrumentationRegistry.getInstrumentation().targetContext
-        assertEquals("com.roadlens.app", appContext.packageName)
+        assertEquals(BuildConfig.APPLICATION_ID, appContext.packageName)
+        assertTrue(appContext.packageName.startsWith("com.roadlens.app"))
+        assertNotEquals("com.roadlens.app", appContext.packageName)
     }
 }

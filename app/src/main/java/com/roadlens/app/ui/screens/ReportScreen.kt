@@ -1,7 +1,6 @@
 package com.roadlens.app.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,23 +15,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.roadlens.app.data.local.entity.ScanSessionEntity
-import com.roadlens.app.domain.model.SessionReportItem
+import com.roadlens.app.domain.util.PdfReportDocumentData
 import com.roadlens.app.domain.util.ReportExportHelper
+import com.roadlens.app.ui.components.ReportMetricItem
+import com.roadlens.app.ui.components.ReportSessionCard
 import com.roadlens.app.ui.components.SessionDetailDialog
 import com.roadlens.app.ui.viewmodel.ReportViewModel
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
- * Enterprise road inspection reporting screen with history list and CSV export.
+ * Enterprise road inspection reporting screen with history list and CSV/PDF export.
  * Strictly under 200 lines per project engineering rules.
  */
 @Composable
 fun ReportScreen(
     viewModel: ReportViewModel,
     modifier: Modifier = Modifier,
-    onShareCsv: ((csvContent: String, fileNamePrefix: String, subject: String) -> Unit)? = null
+    onShareCsv: ((csvContent: String, fileNamePrefix: String, subject: String) -> Unit)? = null,
+    onSharePdf: ((pdfData: PdfReportDocumentData, fileNamePrefix: String, subject: String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val sessions by viewModel.sessionReports.collectAsState()
@@ -47,40 +46,84 @@ fun ReportScreen(
         onShareCsv?.invoke(csv, prefix, subject)
             ?: ReportExportHelper.shareCsvReport(context, csv, prefix, subject)
     }
-    val exportSession: (ScanSessionEntity) -> Unit = { session ->
+    val sharePdf: (PdfReportDocumentData, String, String) -> Unit = { pdfData, prefix, subject ->
+        onSharePdf?.invoke(pdfData, prefix, subject)
+            ?: ReportExportHelper.sharePdfReport(context, pdfData, prefix, subject)
+    }
+    val exportSessionCsv: (ScanSessionEntity) -> Unit = { session ->
         shareCsv(
             viewModel.generateSessionCsv(session),
             ReportExportHelper.sessionFilePrefix(session),
             ReportExportHelper.sessionShareSubject(session)
         )
     }
+    val exportSessionPdf: (ScanSessionEntity) -> Unit = { session ->
+        sharePdf(
+            viewModel.buildSessionPdfReport(session),
+            ReportExportHelper.sessionFilePrefix(session),
+            "${ReportExportHelper.sessionShareSubject(session)} (PDF)"
+        )
+    }
+
+    val exportAllCsv: () -> Unit = {
+        viewModel.generateAllSessionsCsv()?.let { csv ->
+            shareCsv(csv, "roadlens_inspection_report", "RoadLens Road Inspection Report")
+        }
+    }
+    val exportAllPdf: () -> Unit = {
+        viewModel.buildAllSessionsPdfReport()?.let { pdfData ->
+            sharePdf(pdfData, "roadlens_inspection_report", "RoadLens Road Inspection Report (PDF)")
+        }
+    }
 
     selectedDetail?.let { detail ->
         SessionDetailDialog(
             detail = detail,
             onDismiss = { viewModel.selectSession(null) },
-            onExportCsv = { exportSession(detail.session) },
+            onExportCsv = { exportSessionCsv(detail.session) },
+            onExportPdf = { exportSessionPdf(detail.session) },
             onDeleteSession = { viewModel.deleteSession(detail.session.sessionId) }
         )
     }
 
+    val hasExportableData = rawEvents.isNotEmpty() || rawSessions.isNotEmpty()
+    var exportMenuExpanded by remember { mutableStateOf(false) }
     Column(modifier = modifier.fillMaxSize().background(Color(0xFFF8FAFC)).padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column {
-                Text("Road Reports", fontWeight = FontWeight.Bold, fontSize = 22.sp, color = brandNavy)
-                Text("Fleet road inspection logs & summaries", fontSize = 12.sp, color = Color(0xFF6B7280))
-            }
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text("Road Reports", fontWeight = FontWeight.Bold, fontSize = 22.sp, color = brandNavy)
+            Text("Fleet road inspection logs & summaries", fontSize = 12.sp, color = Color(0xFF6B7280))
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Box(modifier = Modifier.fillMaxWidth()) {
             Button(
-                onClick = {
-                    viewModel.generateAllSessionsCsv()?.let { csv ->
-                        shareCsv(csv, "roadlens_inspection_report", "RoadLens Road Inspection Report")
-                    }
-                },
+                onClick = { exportMenuExpanded = true },
                 colors = ButtonDefaults.buttonColors(containerColor = brandNavy),
                 shape = RoundedCornerShape(10.dp),
-                enabled = rawEvents.isNotEmpty() || rawSessions.isNotEmpty()
+                enabled = hasExportableData,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Export CSV", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text("Export", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+            DropdownMenu(
+                expanded = exportMenuExpanded,
+                onDismissRequest = { exportMenuExpanded = false },
+                modifier = Modifier.background(Color.White)
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Export as CSV", color = brandNavy, fontWeight = FontWeight.SemiBold, fontSize = 13.sp) },
+                    onClick = {
+                        exportMenuExpanded = false
+                        exportAllCsv()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Export as PDF", color = brandNavy, fontWeight = FontWeight.SemiBold, fontSize = 13.sp) },
+                    onClick = {
+                        exportMenuExpanded = false
+                        exportAllPdf()
+                    }
+                )
             }
         }
 
@@ -95,7 +138,7 @@ fun ReportScreen(
                 modifier = Modifier.padding(16.dp),
                 horizontalArrangement = Arrangement.SpaceAround
             ) {
-                ReportMetricItem("Total Drives", sessions.size.toString(), Color(0xFF0B1F3A))
+                ReportMetricItem("Total Drives", sessions.size.toString(), brandNavy)
                 ReportMetricItem("Logged Hazards", activeHazards.toString(), Color(0xFF0EA5A4))
                 ReportMetricItem("Potholes", activePotholes.toString(), Color(0xFFF59E0B))
             }
@@ -121,76 +164,12 @@ fun ReportScreen(
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
                 items(sessions) { item ->
-                    SessionCard(
+                    ReportSessionCard(
                         item = item,
                         onClick = { viewModel.selectSession(item.session) },
-                        onExport = { exportSession(item.session) }
+                        onExport = { exportSessionCsv(item.session) }
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReportMetricItem(label: String, value: String, valueColor: Color = Color(0xFF0B1F3A)) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = valueColor)
-        Text(label, fontSize = 11.sp, color = Color(0xFF6B7280))
-    }
-}
-
-@Composable
-private fun SessionCard(item: SessionReportItem, onClick: () -> Unit, onExport: () -> Unit) {
-    val timeFormat = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
-    val start = item.session.startLocation ?: "Origin"
-    val stop = item.session.stopLocation ?: "In progress"
-
-    Surface(
-        color = Color.White,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(item.session.vehicleLabel, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF0B1F3A))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val isDone = item.session.status == "COMPLETED"
-                    Surface(color = if (isDone) Color(0xFFCCFBF1) else Color(0xFFFEF3C7), shape = RoundedCornerShape(6.dp)) {
-                        Text(
-                            item.session.status,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isDone) Color(0xFF0F766E) else Color(0xFFB45309)
-                        )
-                    }
-                    Surface(color = Color(0xFFF1F5F9), shape = RoundedCornerShape(6.dp), modifier = Modifier.clickable(onClick = onExport)) {
-                        Text(
-                            "Export",
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0B1F3A)
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Text("$start → $stop", fontSize = 12.sp, color = Color(0xFF4B5563))
-            Spacer(Modifier.height(8.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(timeFormat.format(Date(item.session.startedAt)), fontSize = 11.sp, color = Color(0xFF9CA3AF))
-                Text("${item.totalHazards} defects (${item.potholes} potholes, ${item.cracks} cracks)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0B1F3A))
-            }
-            if (item.snapshotCount > 0) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "${item.snapshotCount} visual snapshot${if (item.snapshotCount == 1) "" else "s"} captured",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color(0xFF0EA5A4)
-                )
             }
         }
     }

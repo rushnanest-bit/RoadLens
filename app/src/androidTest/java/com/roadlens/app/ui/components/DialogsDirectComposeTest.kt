@@ -255,7 +255,7 @@ class DialogsDirectComposeTest {
             assertTrue(ComposeSemanticsTestHelper.hasText("Alligator Crack"))
             assertTrue(ComposeSemanticsTestHelper.hasText("GPS: N/A, N/A"))
             assertTrue(ComposeSemanticsTestHelper.hasText("78%"))
-            assertTrue(ComposeSemanticsTestHelper.hasText("Export Session CSV"))
+            assertTrue(ComposeSemanticsTestHelper.hasText("Export Report"))
             assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Close"))
         }
         ComposeSemanticsTestHelper.waitForIdle()
@@ -263,8 +263,9 @@ class DialogsDirectComposeTest {
     }
 
     @Test
-    fun testSessionDetailDialog_exportSessionCsvInvokesCallback() {
-        var exported = false
+    fun testSessionDetailDialog_exportSessionCsvAndPdfInvokeCallbacks() {
+        var exportedCsv = false
+        var exportedPdf = false
         val session = ScanSessionEntity(
             sessionId = "session-export",
             vehicleLabel = "Patrol-11",
@@ -279,17 +280,33 @@ class DialogsDirectComposeTest {
                     SessionDetailDialog(
                         detail = detail,
                         onDismiss = {},
-                        onExportCsv = { exported = true }
+                        onExportCsv = { exportedCsv = true },
+                        onExportPdf = { exportedPdf = true }
                     )
                 }
             }
         }
-        ComposeSemanticsTestHelper.waitForIdle()
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export Report"))
         activityRule.scenario.onActivity {
-            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export Session CSV"))
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export Report"))
         }
-        ComposeSemanticsTestHelper.waitForIdle()
-        assertTrue(exported)
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export as CSV"))
+        assertTrue(ComposeSemanticsTestHelper.hasText("Export as PDF"))
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export as CSV"))
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Export as CSV"))
+
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export Report"))
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export as PDF"))
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export as PDF"))
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Export as PDF"))
+        assertTrue(exportedCsv)
+        assertTrue(exportedPdf)
     }
 
     @Test

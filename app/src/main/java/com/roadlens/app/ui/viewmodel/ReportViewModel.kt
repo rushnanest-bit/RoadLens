@@ -3,11 +3,14 @@ package com.roadlens.app.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.roadlens.app.data.local.entity.DetectionEventEntity
+import com.roadlens.app.data.local.entity.ReviewActionEntity
 import com.roadlens.app.data.local.entity.ScanSessionEntity
 import com.roadlens.app.data.repository.RoadInspectionRepository
 import com.roadlens.app.domain.model.SessionDetailReport
 import com.roadlens.app.domain.model.SessionReportItem
+import com.roadlens.app.domain.util.PdfReportDocumentData
 import com.roadlens.app.domain.util.ReportExportHelper
+import com.roadlens.app.domain.util.ReportPdfFormatter
 import com.roadlens.app.domain.util.effectiveClassId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -18,7 +21,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
- * ViewModel managing fleet inspection session reports and detail inspection views.
+ * ViewModel managing fleet inspection session reports, detail inspection views, and CSV/PDF export data.
  * Strictly under 200 lines per project engineering rules.
  */
 class ReportViewModel(
@@ -31,6 +34,9 @@ class ReportViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val rawEvents: StateFlow<List<DetectionEventEntity>> = repository.getAllEvents()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val rawReviewActions: StateFlow<List<ReviewActionEntity>> = repository.getAllReviewActions()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val totalActiveHazards: StateFlow<Int> = rawEvents.map { events ->
@@ -95,11 +101,35 @@ class ReportViewModel(
         val sessions = rawSessions.value
         val events = rawEvents.value
         if (sessions.isEmpty() && events.isEmpty()) return null
-        return ReportExportHelper.generateCsv(sessions, events)
+        return ReportExportHelper.generateCsv(sessions, events, rawReviewActions.value)
     }
 
     fun generateSessionCsv(session: ScanSessionEntity): String {
         val sessionEvents = rawEvents.value.filter { it.sessionId == session.sessionId }
-        return ReportExportHelper.generateSessionCsv(session, sessionEvents)
+        return ReportExportHelper.generateSessionCsv(session, sessionEvents, rawReviewActions.value)
     }
+
+    fun buildAllSessionsPdfReport(generatedAtMs: Long = System.currentTimeMillis()): PdfReportDocumentData? {
+        val sessions = rawSessions.value
+        val events = rawEvents.value
+        if (sessions.isEmpty() && events.isEmpty()) return null
+        return ReportPdfFormatter.buildDocument(
+            sessions = sessions,
+            events = events,
+            reviewActions = rawReviewActions.value,
+            targetSession = null,
+            generatedAtMs = generatedAtMs
+        )
+    }
+
+    fun buildSessionPdfReport(
+        session: ScanSessionEntity,
+        generatedAtMs: Long = System.currentTimeMillis()
+    ): PdfReportDocumentData = ReportPdfFormatter.buildDocument(
+        sessions = rawSessions.value,
+        events = rawEvents.value,
+        reviewActions = rawReviewActions.value,
+        targetSession = session,
+        generatedAtMs = generatedAtMs
+    )
 }

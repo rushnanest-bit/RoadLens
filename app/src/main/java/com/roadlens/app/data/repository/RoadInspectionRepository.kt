@@ -181,4 +181,6 @@ open class RoadInspectionRepository(
     fun getEventByIdFlow(eventId: Long): Flow<DetectionEventEntity?> = eventDao.getEventByIdFlow(eventId)
     fun getReviewActionsForEvent(eventId: Long): Flow<List<ReviewActionEntity>> =
         reviewActionDao?.getActionsForEvent(eventId) ?: emptyFlow()
+    fun getAllReviewActions(): Flow<List<ReviewActionEntity>> =
+        reviewActionDao?.getAllActions() ?: emptyFlow()
 }

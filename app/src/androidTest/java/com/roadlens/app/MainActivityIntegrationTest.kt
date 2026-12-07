@@ -171,7 +171,16 @@ class MainActivityIntegrationTest {
             activityRule.scenario.onActivity {
                 assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Report"))
             }
-            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export CSV"))
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Road Reports"))
+            activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.hasText("Export"))
+            }
+
+            // Return to Map and switch away again to verify MapView unwind + fresh recreation
+            activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Map"))
+            }
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "All Hazards"))
 
             // Bottom bar Review tab preserves user's selected filter
             reviewVm.setStatusFilter(ReviewFilter.CONFIRMED)
