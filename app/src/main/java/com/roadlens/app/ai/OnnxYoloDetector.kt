@@ -12,109 +12,131 @@ import com.roadlens.app.ai.YoloConstants.CLASS_COUNT
 import com.roadlens.app.ai.YoloConstants.INPUT_SIZE
 import com.roadlens.app.domain.model.DetectionResult
 import com.roadlens.app.domain.model.RoadDetection
+import java.io.Closeable
 import java.nio.FloatBuffer
 
 /**
- * Concrete implementation of [RoadDefectDetector] using Microsoft ONNX Runtime Android.
- * Orchestrates preprocessing, model execution, and postprocessing.
+ * Concrete [RoadDefectDetector] backed by Microsoft ONNX Runtime Android.
+ * Strictly under 200 lines per project engineering rules.
  */
-class OnnxYoloDetector(context: Context) : RoadDefectDetector {
+class OnnxYoloDetector internal constructor(
+    backendFactory: () -> InferenceBackend?,
+    private val preprocessFn: ((Bitmap) -> FloatArray)? = null,
+    private val postprocessFn: ((FloatArray, Int, Int) -> List<RoadDetection>)? = null,
+    private val annotateFn: ((Bitmap, List<RoadDetection>) -> Bitmap)? = null
+) : RoadDefectDetector {
 
-    private val environment: OrtEnvironment = OrtEnvironment.getEnvironment()
-    private val session: OrtSession?
-    private var isLoaded: Boolean = false
+    internal interface InferenceBackend : Closeable {
+        fun run(inputData: FloatArray, destination: FloatArray): FloatArray?
+    }
 
-    private val preprocessor = YoloPreprocessor()
-    private val postprocessor = YoloPostprocessor()
-    private val annotationDrawer = YoloAnnotationDrawer()
+    private class OrtInferenceBackend(
+        private val environment: OrtEnvironment,
+        private val session: OrtSession
+    ) : InferenceBackend {
+        private val inputName: String? = session.inputNames.firstOrNull()
 
+        override fun run(inputData: FloatArray, destination: FloatArray): FloatArray? {
+            val activeInputName = inputName ?: return null
+            val shape = longArrayOf(1L, 3L, INPUT_SIZE.toLong(), INPUT_SIZE.toLong())
+            return try {
+                OnnxTensor.createTensor(environment, FloatBuffer.wrap(inputData), shape).use { tensor ->
+                    session.run(mapOf(activeInputName to tensor)).use { results ->
+                        if (results.size() == 0) throw IllegalStateException("ONNX Runtime returned empty output result")
+                        extractPredictions(results[0], destination)
+                    }
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        override fun close() = session.close()
+    }
+
+    constructor(context: Context) : this(backendFactory = { createOrtBackend(context.applicationContext) })
+
+    private val preprocessor by lazy { YoloPreprocessor() }
+    private val postprocessor by lazy { YoloPostprocessor() }
+    private val annotationDrawer by lazy { YoloAnnotationDrawer() }
     private val reusablePredictions = FloatArray(EXPECTED_PREDICTION_COUNT)
     private val inferenceLock = Any()
 
+    @Volatile private var backend: InferenceBackend?
+    @Volatile private var isLoaded: Boolean = false
+    @Volatile private var isClosed: Boolean = false
+
     init {
-        var initializedSession: OrtSession? = null
+        var initializedBackend: InferenceBackend? = null
         try {
-            val modelBytes = context.assets.open("yolo11n.onnx").use { it.readBytes() }
-            val options = OrtSession.SessionOptions().apply {
-                setIntraOpNumThreads(2)
-            }
-            initializedSession = environment.createSession(modelBytes, options)
-            options.close()
-            isLoaded = true
+            initializedBackend = backendFactory()
+            isLoaded = initializedBackend != null
         } catch (_: Exception) {
-            initializedSession = null
+            initializedBackend = null
             isLoaded = false
         }
-        session = initializedSession
+        backend = initializedBackend
     }
 
-    override fun isModelLoaded(): Boolean = isLoaded && session != null
+    override fun isModelLoaded(): Boolean = (!isClosed) && isLoaded && (backend != null)
 
-    override fun detectOnly(bitmap: Bitmap): List<RoadDetection> = synchronized(inferenceLock) {
-        if (!isModelLoaded()) return emptyList()
-        val inputData = preprocessor.preprocessZeroAlloc(bitmap)
-        val predictions = runInference(inputData) ?: return emptyList()
-        return postprocessor.processPredictions(predictions, bitmap.width, bitmap.height)
+    override fun detectOnly(bitmap: Bitmap): List<RoadDetection> =
+        runSynchronizedInference(bitmap.width, bitmap.height) {
+            preprocessFn?.invoke(bitmap) ?: preprocessor.preprocessZeroAlloc(bitmap)
+        }
+
+    internal fun runSynchronizedInference(
+        imageWidth: Int,
+        imageHeight: Int,
+        preprocess: () -> FloatArray
+    ): List<RoadDetection> {
+        if (isClosed || !isLoaded) return emptyList()
+        synchronized(inferenceLock) {
+            val activeBackend = backend
+            if (isClosed || !isLoaded || activeBackend == null) return emptyList()
+            val inputData = preprocess()
+            val predictions = activeBackend.run(inputData, reusablePredictions) ?: return emptyList()
+            return postprocessFn?.invoke(predictions, imageWidth, imageHeight)
+                ?: postprocessor.processPredictions(predictions, imageWidth, imageHeight)
+        }
     }
 
     override fun detect(bitmap: Bitmap): DetectionResult {
         val detections = detectOnly(bitmap)
-        val annotated = annotationDrawer.drawDetections(bitmap, detections)
+        val annotated = annotateFn?.invoke(bitmap, detections) ?: annotationDrawer.drawDetections(bitmap, detections)
         return DetectionResult(annotatedBitmap = annotated, detections = detections)
     }
 
-    private fun runInference(inputData: FloatArray): FloatArray? {
-        val currentSession = session ?: return null
-        val inputName = currentSession.inputNames.firstOrNull() ?: return null
-        val tensor = OnnxTensor.createTensor(
-            environment,
-            FloatBuffer.wrap(inputData),
-            longArrayOf(1L, 3L, INPUT_SIZE.toLong(), INPUT_SIZE.toLong())
-        )
-
-        try {
-            val results = currentSession.run(mapOf(inputName to tensor))
-            try {
-                if (results.size() == 0) {
-                    throw IllegalStateException("ONNX Runtime returned empty output result")
-                }
-                return extractPredictions(results[0], reusablePredictions)
-            } finally {
-                results.close()
-            }
-        } catch (_: Exception) {
-            return null
-        } finally {
-            tensor.close()
-        }
-    }
-
     override fun close() {
-        session?.close()
+        isClosed = true
+        isLoaded = false
+        synchronized(inferenceLock) {
+            val activeBackend = backend
+            backend = null
+            if (activeBackend != null) runCatching { activeBackend.close() }
+        }
     }
 
     companion object {
         internal const val CHANNEL_COUNT = CLASS_COUNT + 4
         internal const val EXPECTED_PREDICTION_COUNT = CHANNEL_COUNT * CANDIDATE_COUNT
-        internal val EXPECTED_OUTPUT_SHAPE = longArrayOf(
-            1L,
-            CHANNEL_COUNT.toLong(),
-            CANDIDATE_COUNT.toLong()
-        )
+        internal val EXPECTED_OUTPUT_SHAPE = longArrayOf(1L, CHANNEL_COUNT.toLong(), CANDIDATE_COUNT.toLong())
 
-        internal fun extractPredictions(
-            outputValue: OnnxValue,
-            destination: FloatArray
-        ): FloatArray {
+        private fun createOrtBackend(context: Context): InferenceBackend {
+            val environment = OrtEnvironment.getEnvironment()
+            val modelBytes = context.assets.open("yolo11n.onnx").use { it.readBytes() }
+            val session = OrtSession.SessionOptions().apply { setIntraOpNumThreads(2) }.use { options ->
+                environment.createSession(modelBytes, options)
+            }
+            return OrtInferenceBackend(environment, session)
+        }
+
+        internal fun extractPredictions(outputValue: OnnxValue, destination: FloatArray): FloatArray {
             val tensor = outputValue as? OnnxTensor
-                ?: throw IllegalStateException(
-                    "Expected OnnxTensor output, but received ${outputValue.type}"
-                )
+                ?: throw IllegalStateException("Expected OnnxTensor output, but received ${outputValue.type}")
             val info = tensor.info
             if (info.type != OnnxJavaType.FLOAT) {
-                throw IllegalStateException(
-                    "Expected FLOAT ONNX output tensor, but received ${info.type}"
-                )
+                throw IllegalStateException("Expected FLOAT ONNX output tensor, but received ${info.type}")
             }
             val shape = info.shape
             if (!shape.contentEquals(EXPECTED_OUTPUT_SHAPE)) {

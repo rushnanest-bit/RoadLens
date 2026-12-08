@@ -33,6 +33,7 @@ import com.roadlens.app.domain.model.RoadDetection
 import com.roadlens.app.domain.util.GpsQualityHelper
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * CameraX live camera scanning component with 1 FPS paced inference, KEEP_ONLY_LATEST backpressure,
@@ -56,8 +57,7 @@ fun CameraXLiveScannerView(
     var currentDetections by remember { mutableStateOf<List<RoadDetection>>(emptyList()) }
     var analyzedImageSize by remember { mutableStateOf(0 to 0) }
     var cameraError by remember { mutableStateOf<String?>(null) }
-    val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
-    var lastAnalyzedTime by remember { mutableLongStateOf(0L) }
+    val lastAnalyzedTime = remember { AtomicLong(0L) }
 
     val currentIsActive by rememberUpdatedState(isScanningActive)
     val currentOnFrameAnalyzed by rememberUpdatedState(onFrameAnalyzed)
@@ -70,90 +70,107 @@ fun CameraXLiveScannerView(
     }
     val bgPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL } }
 
-    DisposableEffect(Unit) { onDispose { cameraExecutor.shutdown() } }
+    val controller = remember(lifecycleOwner) {
+        CameraScannerLifecycleController<Preview, ImageAnalysis>(
+            executor = Executors.newSingleThreadExecutor(),
+            clearAnalyzerFn = { it.clearAnalyzer() },
+            onError = { error, fallback ->
+                cameraError = error.localizedMessage ?: fallback
+                currentOnCameraError(error)
+            }
+        )
+    }
+
+    DisposableEffect(controller) { onDispose { controller.dispose() } }
 
     Box(
         modifier = modifier.fillMaxWidth().height(280.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black),
         contentAlignment = Alignment.Center
     ) {
-        AndroidView(
-            factory = { ctx ->
-                PreviewView(ctx).apply {
-                    scaleType = PreviewView.ScaleType.FIT_CENTER
-                    val cameraProviderFuture = cameraProviderFutureProvider(ctx)
-                    cameraProviderFuture.addListener({
-                        val cameraProvider = try {
-                            cameraProviderFuture.get()
-                        } catch (e: Exception) {
-                            val cause = if (e is ExecutionException) e.cause ?: e else e
-                            cameraError = cause.localizedMessage ?: "Camera unavailable"
-                            currentOnCameraError(cause)
-                            return@addListener
-                        }
+        key(lifecycleOwner) {
+            AndroidView(
+                factory = { ctx ->
+                    PreviewView(ctx).apply {
+                        scaleType = PreviewView.ScaleType.FIT_CENTER
+                        val mainExecutor = ContextCompat.getMainExecutor(ctx)
+                        val cameraProviderFuture = cameraProviderFutureProvider(ctx)
+                        cameraProviderFuture.addListener({
+                            if (controller.isDisposed) return@addListener
+                            val cameraProvider = try {
+                                cameraProviderFuture.get()
+                            } catch (e: Exception) {
+                                val cause = if (e is ExecutionException) e.cause ?: e else e
+                                controller.onProviderError(cause)
+                                return@addListener
+                            }
 
-                        val preview = Preview.Builder().build().also { it.surfaceProvider = this.surfaceProvider }
-                        val imageAnalysis = ImageAnalysis.Builder()
-                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-                            .build()
-
-                        imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
-                            val frameEntryTimeMs = System.currentTimeMillis()
-                            val frameEntryElapsedNanos = SystemClock.elapsedRealtimeNanos()
-                            processImageProxyWithCloser(
-                                isScanningActive = currentIsActive,
-                                nowMs = frameEntryTimeMs,
-                                lastAnalyzedMs = lastAnalyzedTime,
-                                onUpdateLastAnalyzedMs = { lastAnalyzedTime = it },
-                                closeImage = { imageProxy.close() },
-                                analyze = {
-                                    val rotation = imageProxy.imageInfo.rotationDegrees
-                                    captureAndAnalyzeCameraFrame(
-                                        rawBitmapProvider = { runCatching { imageProxy.toBitmap() }.getOrNull() },
-                                        rotationDegrees = rotation,
-                                        detector = detector,
-                                        captureSnapshot = currentOnFrameCaptured != null
-                                    ) {
-                                        GpsQualityHelper.captureFrameSnapshot(
-                                            currentLocationProvider(),
-                                            frameEntryTimeMs,
-                                            frameEntryElapsedNanos
-                                        )
-                                    }
+                            controller.bindOwnedUseCases(
+                                createPreview = { Preview.Builder().build().also { it.surfaceProvider = this.surfaceProvider } },
+                                createImageAnalysis = { executor ->
+                                    ImageAnalysis.Builder()
+                                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                        .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                                        .build()
+                                        .also { analysis ->
+                                            analysis.setAnalyzer(executor) { imageProxy ->
+                                                val frameEntryTimeMs = System.currentTimeMillis()
+                                                val frameEntryElapsedNanos = SystemClock.elapsedRealtimeNanos()
+                                                processImageProxyWithCloser(
+                                                    isScanningActive = currentIsActive && !controller.isDisposed,
+                                                    nowMs = frameEntryTimeMs,
+                                                    lastAnalyzedMs = lastAnalyzedTime.get(),
+                                                    onUpdateLastAnalyzedMs = { lastAnalyzedTime.set(it) },
+                                                    closeImage = { imageProxy.close() },
+                                                    analyze = {
+                                                        val rotation = imageProxy.imageInfo.rotationDegrees
+                                                        captureAndAnalyzeCameraFrame(
+                                                            rawBitmapProvider = { runCatching { imageProxy.toBitmap() }.getOrNull() },
+                                                            rotationDegrees = rotation,
+                                                            detector = detector,
+                                                            captureSnapshot = currentOnFrameCaptured != null
+                                                        ) {
+                                                            GpsQualityHelper.captureFrameSnapshot(
+                                                                currentLocationProvider(),
+                                                                frameEntryTimeMs,
+                                                                frameEntryElapsedNanos
+                                                            )
+                                                        }
+                                                    },
+                                                    onAnalysisReady = { analysisResult ->
+                                                        mainExecutor.execute {
+                                                            if (!currentIsActive || controller.isDisposed) {
+                                                                analysisResult.snapshotBitmap?.let { if (!it.isRecycled) it.recycle() }
+                                                                return@execute
+                                                            }
+                                                            analyzedImageSize = analysisResult.imageWidth to analysisResult.imageHeight
+                                                            currentDetections = analysisResult.detections
+                                                            val capturedCallback = currentOnFrameCaptured
+                                                            val frameTs = analysisResult.gpsSnapshot?.frameEntryTimestampMs ?: frameEntryTimeMs
+                                                            if (capturedCallback != null) {
+                                                                capturedCallback(analysisResult.detections, frameTs, analysisResult.snapshotBitmap, analysisResult.gpsSnapshot)
+                                                            } else {
+                                                                analysisResult.snapshotBitmap?.let { if (!it.isRecycled) it.recycle() }
+                                                                currentOnFrameAnalyzed(analysisResult.detections, frameTs)
+                                                            }
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        }
                                 },
-                                onAnalysisReady = { analysis ->
-                                    ContextCompat.getMainExecutor(ctx).execute {
-                                        if (!currentIsActive) {
-                                            analysis.snapshotBitmap?.let { if (!it.isRecycled) it.recycle() }
-                                            return@execute
-                                        }
-                                        analyzedImageSize = analysis.imageWidth to analysis.imageHeight
-                                        currentDetections = analysis.detections
-                                        val capturedCallback = currentOnFrameCaptured
-                                        val frameTs = analysis.gpsSnapshot?.frameEntryTimestampMs ?: frameEntryTimeMs
-                                        if (capturedCallback != null) {
-                                            capturedCallback(analysis.detections, frameTs, analysis.snapshotBitmap, analysis.gpsSnapshot)
-                                        } else {
-                                            analysis.snapshotBitmap?.let { if (!it.isRecycled) it.recycle() }
-                                            currentOnFrameAnalyzed(analysis.detections, frameTs)
-                                        }
-                                    }
+                                bind = { preview, imageAnalysis ->
+                                    cameraProvider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageAnalysis)
+                                },
+                                unbind = { preview, imageAnalysis ->
+                                    cameraProvider.unbind(preview, imageAnalysis)
                                 }
                             )
-                        }
-
-                        runCatching {
-                            cameraProvider.unbindAll()
-                            cameraProvider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageAnalysis)
-                        }.onFailure { error ->
-                            cameraError = error.localizedMessage ?: "Failed to bind camera"
-                            currentOnCameraError(error)
-                        }
-                    }, ContextCompat.getMainExecutor(ctx))
-                }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+                        }, mainExecutor)
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCameraScannerDetections(currentDetections, textPaint, bgPaint, analyzedImageSize.first, analyzedImageSize.second)

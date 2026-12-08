@@ -1,8 +1,20 @@
 package com.roadlens.app
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.lifecycle.Lifecycle
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
@@ -68,6 +80,66 @@ class MainActivityIntegrationTest {
                 assertNotNull(activity)
                 assertFalse(activity.isFinishing)
                 assertTrue(activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+            }
+        }
+    }
+
+    @Test
+    fun testMainActivity_recreatePreservesRetainedScanViewModelDetectorWithoutDuplicateSession() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val packageName = instrumentation.targetContext.packageName
+        PermissionHelper.REQUIRED_SCAN_PERMISSIONS.forEach { permission ->
+            instrumentation.uiAutomation.grantRuntimePermission(packageName, permission)
+        }
+
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var app: RoadLensApplication
+            lateinit var detectorBefore: RoadDefectDetector
+            lateinit var scanVmBefore: ScanViewModel
+            var creationCountBefore = 0
+
+            scenario.onActivity { activity ->
+                app = activity.application as RoadLensApplication
+                detectorBefore = activity.detectorForTesting
+                scanVmBefore = activity.scanViewModelForTesting
+                creationCountBefore = app.detectorCreationCountForTesting
+                assertSame(detectorBefore, scanVmBefore.attachedDetector)
+                assertTrue(detectorBefore.isModelLoaded())
+                assertTrue(scanVmBefore.checkModelAvailability())
+            }
+
+            scenario.recreate()
+
+            lateinit var scanVmAfter: ScanViewModel
+            scenario.onActivity { activity ->
+                val detectorAfter = activity.detectorForTesting
+                scanVmAfter = activity.scanViewModelForTesting
+                assertSame(scanVmBefore, scanVmAfter)
+                assertSame(detectorBefore, detectorAfter)
+                assertSame(detectorAfter, scanVmAfter.attachedDetector)
+                assertEquals(creationCountBefore, app.detectorCreationCountForTesting)
+                assertTrue(detectorAfter.isModelLoaded())
+                assertTrue(scanVmAfter.checkModelAvailability())
+            }
+
+            val testBitmap = androidx.core.graphics.createBitmap(640, 640)
+            try {
+                instrumentation.runOnMainSync {
+                    scanVmAfter.analyzeImage(testBitmap)
+                }
+                val deadline = android.os.SystemClock.elapsedRealtime() + 15_000L
+                while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                    val imgState = scanVmAfter.uiState.value.imageState
+                    if (!imgState.isScanning && imgState.detectionResult != null) break
+                    Thread.sleep(50)
+                }
+                val finalState = scanVmAfter.uiState.value.imageState
+                assertFalse(finalState.isScanning)
+                assertNotNull(finalState.detectionResult)
+                assertTrue(finalState.statusMessage.startsWith("Scan completed."))
+                finalState.detectionResult?.annotatedBitmap?.recycle()
+            } finally {
+                testBitmap.recycle()
             }
         }
     }
@@ -222,4 +294,245 @@ class MainActivityIntegrationTest {
             db.close()
         }
     }
+
+    @Test
+    fun testMainActivity_freshLaunchDefaultsToHomeAndRecreateDoesNotRestartSplash() {
+        grantRequiredScanPermissions()
+
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue(waitUntilScenarioText(scenario, "Road Defect Overview", timeoutMs = 6_000L))
+            assertFalse(hasContentDescription("RoadLens Logo"))
+            scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.hasText("Home"))
+                assertTrue(ComposeSemanticsTestHelper.hasText("Scan"))
+                assertTrue(ComposeSemanticsTestHelper.hasText("Map"))
+                assertTrue(ComposeSemanticsTestHelper.hasText("Report"))
+                assertTrue(ComposeSemanticsTestHelper.hasText("Review"))
+            }
+
+            scenario.recreate()
+
+            assertTrue(waitUntilScenarioText(scenario, "Road Defect Overview", timeoutMs = 1_000L))
+            assertFalse(hasContentDescription("RoadLens Logo"))
+            Thread.sleep(250L)
+            ComposeSemanticsTestHelper.waitForIdle()
+            scenario.onActivity {
+                assertFalse(hasContentDescription("RoadLens Logo"))
+                assertTrue(ComposeSemanticsTestHelper.hasText("Road Defect Overview"))
+            }
+        }
+    }
+
+    @Test
+    fun testMainActivity_recreatePreservesMapTabSelection() {
+        grantRequiredScanPermissions()
+
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue(waitUntilScenarioText(scenario, "Road Defect Overview", timeoutMs = 6_000L))
+            clickScenarioText(scenario, "Map")
+            assertTrue(waitUntilScenarioText(scenario, "All Hazards"))
+
+            scenario.recreate()
+
+            assertTrue(waitUntilScenarioText(scenario, "All Hazards", timeoutMs = 1_000L))
+            scenario.onActivity {
+                assertFalse(hasContentDescription("RoadLens Logo"))
+                assertFalse(ComposeSemanticsTestHelper.hasText("Road Defect Overview"))
+            }
+
+            // Navigation continues working after recreation
+            clickScenarioText(scenario, "Home")
+            assertTrue(waitUntilScenarioText(scenario, "Road Defect Overview"))
+        }
+    }
+
+    @Test
+    fun testMainActivity_recreatePreservesReportTabSelection() {
+        grantRequiredScanPermissions()
+
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue(waitUntilScenarioText(scenario, "Road Defect Overview", timeoutMs = 6_000L))
+            clickScenarioText(scenario, "Report")
+            assertTrue(waitUntilScenarioText(scenario, "Road Reports"))
+
+            scenario.recreate()
+
+            assertTrue(waitUntilScenarioText(scenario, "Road Reports", timeoutMs = 1_000L))
+            scenario.onActivity {
+                assertFalse(hasContentDescription("RoadLens Logo"))
+                assertTrue(ComposeSemanticsTestHelper.hasText("Export"))
+                assertFalse(ComposeSemanticsTestHelper.hasText("Road Defect Overview"))
+            }
+
+            // Navigation continues working after recreation
+            clickScenarioText(scenario, "Review")
+            assertTrue(waitUntilScenarioText(scenario, "Defect Review"))
+        }
+    }
+
+    @Test
+    fun testMainActivity_recreatePreservesScanTabSelection() {
+        grantRequiredScanPermissions()
+
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue(waitUntilScenarioText(scenario, "Road Defect Overview", timeoutMs = 6_000L))
+            clickScenarioText(scenario, "Scan")
+            assertTrue(waitUntilScenarioText(scenario, "Live Fleet Scan"))
+
+            scenario.recreate()
+
+            assertTrue(waitUntilScenarioText(scenario, "Live Fleet Scan", timeoutMs = 1_000L))
+            scenario.onActivity {
+                assertFalse(hasContentDescription("RoadLens Logo"))
+                assertTrue(ComposeSemanticsTestHelper.hasText("Start New Scan"))
+                assertFalse(ComposeSemanticsTestHelper.hasText("Road Defect Overview"))
+            }
+
+            // Navigation continues working after recreation
+            clickScenarioText(scenario, "Map")
+            assertTrue(waitUntilScenarioText(scenario, "All Hazards"))
+        }
+    }
+
+    @Test
+    fun testRoadLensApp_splashVisibilityPreservedDuringRecreationAndInvalidSavedTabFallsBackToHome() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val packageName = instrumentation.targetContext.packageName
+        PermissionHelper.REQUIRED_SCAN_PERMISSIONS.forEach { permission ->
+            instrumentation.uiAutomation.grantRuntimePermission(packageName, permission)
+        }
+
+        lateinit var db: RoadLensDatabase
+        lateinit var scanVm: ScanViewModel
+        lateinit var mapVm: MapViewModel
+        lateinit var reportVm: ReportViewModel
+        lateinit var reviewVm: ReviewViewModel
+        val generation = mutableIntStateOf(1)
+        val activeRegistry = mutableStateOf(SaveableStateRegistry(restoredValues = null, canBeSaved = { true }))
+        val showSplash = mutableStateOf(true)
+        var mountedGeneration = 0
+
+        activityRule.scenario.onActivity { activity ->
+            MapLibre.getInstance(activity)
+            db = Room.inMemoryDatabaseBuilder(activity, RoadLensDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+            val repo = RoadInspectionRepository(db)
+            scanVm = ScanViewModel(fakeDetector, repo)
+            mapVm = MapViewModel(repo)
+            reportVm = ReportViewModel(repo)
+            reviewVm = ReviewViewModel(repo)
+
+            activity.setContent {
+                val gen by generation
+                val reg by activeRegistry
+                val initialSplash by showSplash
+                key(gen) {
+                    CompositionLocalProvider(LocalSaveableStateRegistry provides reg) {
+                        RoadLensTheme {
+                            RoadLensApp(
+                                viewModel = scanVm,
+                                mapViewModel = mapVm,
+                                reportViewModel = reportVm,
+                                reviewViewModel = reviewVm,
+                                detector = fakeDetector,
+                                showSplashInitially = initialSplash
+                            )
+                        }
+                    }
+                    SideEffect { mountedGeneration = gen }
+                }
+            }
+        }
+
+        try {
+            // 1. Capture state while splash is visible, then restore into a fresh composition
+            assertTrue(ComposeSemanticsTestHelper.waitUntilContentDescription(activityRule, "RoadLens Logo"))
+            activityRule.scenario.onActivity {
+                val savedDuringSplash = activeRegistry.value.performSave()
+                activeRegistry.value = SaveableStateRegistry(restoredValues = savedDuringSplash, canBeSaved = { true })
+                showSplash.value = true
+                generation.intValue += 1
+            }
+
+            // Splash visibility is preserved immediately after recreation, then dismisses to Home
+            assertTrue(ComposeSemanticsTestHelper.waitUntilContentDescription(activityRule, "RoadLens Logo", timeoutMs = 1_000L))
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Road Defect Overview", timeoutMs = 5_000L))
+            activityRule.scenario.onActivity {
+                assertFalse(hasContentDescription("RoadLens Logo"))
+            }
+
+            // 2. Navigate to Report, save state, corrupt the saved tab string, and verify safe fallback to Home
+            activityRule.scenario.onActivity {
+                activeRegistry.value = SaveableStateRegistry(restoredValues = null, canBeSaved = { true })
+                showSplash.value = false
+                generation.intValue += 1
+            }
+            val deadline = SystemClock.elapsedRealtime() + 3_000L
+            while (mountedGeneration < 3 && SystemClock.elapsedRealtime() < deadline) {
+                ComposeSemanticsTestHelper.waitForIdle()
+                Thread.sleep(20L)
+            }
+            assertEquals(3, mountedGeneration)
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Road Defect Overview"))
+            activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Report"))
+            }
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Road Reports"))
+
+            activityRule.scenario.onActivity {
+                val corruptedSaved = activeRegistry.value.performSave().mapValues { (_, values) ->
+                    values.map { if (it == "REPORT") "CORRUPTED_UNKNOWN_TAB" else it }
+                }
+                activeRegistry.value = SaveableStateRegistry(restoredValues = corruptedSaved, canBeSaved = { true })
+                showSplash.value = false
+                generation.intValue += 1
+            }
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Road Defect Overview"))
+            activityRule.scenario.onActivity {
+                assertFalse(ComposeSemanticsTestHelper.hasText("Road Reports"))
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    private fun grantRequiredScanPermissions() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val packageName = instrumentation.targetContext.packageName
+        PermissionHelper.REQUIRED_SCAN_PERMISSIONS.forEach { permission ->
+            instrumentation.uiAutomation.grantRuntimePermission(packageName, permission)
+        }
+    }
+
+    private fun waitUntilScenarioText(
+        scenario: ActivityScenario<MainActivity>,
+        text: String,
+        timeoutMs: Long = 3_000L
+    ): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < deadline) {
+            ComposeSemanticsTestHelper.waitForIdle()
+            var found = false
+            scenario.onActivity {
+                found = ComposeSemanticsTestHelper.hasText(text)
+            }
+            if (found) return true
+            Thread.sleep(50L)
+        }
+        return false
+    }
+
+    private fun clickScenarioText(scenario: ActivityScenario<MainActivity>, text: String) {
+        var clicked = false
+        scenario.onActivity {
+            clicked = ComposeSemanticsTestHelper.clickNodeWithText(text)
+        }
+        assertTrue("Expected clickable node with text '$text'", clicked)
+    }
+
+    private fun hasContentDescription(description: String): Boolean =
+        ComposeSemanticsTestHelper.collectAllSemanticsNodes(useUnmergedTree = true).any { node ->
+            node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains(description)
+        }
 }

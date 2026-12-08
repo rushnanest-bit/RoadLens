@@ -19,6 +19,8 @@ class YoloDetector(context: Context) : RoadDefectDetector {
 
     private val delegate = OnnxYoloDetector(context)
 
+    override fun isModelLoaded(): Boolean = delegate.isModelLoaded()
+
     override fun detectOnly(bitmap: Bitmap): List<RoadDetection> {
         return delegate.detectOnly(bitmap)
     }

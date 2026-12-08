@@ -123,6 +123,43 @@ class YoloPipelineInstrumentedTest {
         assertNotNull(fullResult.annotatedBitmap)
         assertNotNull(fullResult.detections)
         detector.close()
+        org.junit.Assert.assertFalse(detector.isModelLoaded())
+    }
+
+    @Test
+    fun testOnnxYoloDetector_closeAndConcurrentInferenceAreThreadSafe() {
+        val detector = OnnxYoloDetector(context)
+        val bitmap = createBitmap(640, 640)
+        try {
+            assertTrue(detector.isModelLoaded())
+            val executor = java.util.concurrent.Executors.newFixedThreadPool(2)
+            try {
+                val startGate = java.util.concurrent.CountDownLatch(1)
+                val inferenceFuture = executor.submit<List<RoadDetection>> {
+                    startGate.await()
+                    detector.detectOnly(bitmap)
+                }
+                val closeFuture = executor.submit {
+                    startGate.await()
+                    detector.close()
+                    detector.close()
+                }
+                startGate.countDown()
+                assertNotNull(inferenceFuture.get(15, java.util.concurrent.TimeUnit.SECONDS))
+                closeFuture.get(15, java.util.concurrent.TimeUnit.SECONDS)
+            } finally {
+                executor.shutdownNow()
+            }
+
+            org.junit.Assert.assertFalse(detector.isModelLoaded())
+            assertTrue(detector.detectOnly(bitmap).isEmpty())
+            val postCloseResult = detector.detect(bitmap)
+            assertTrue(postCloseResult.detections.isEmpty())
+            postCloseResult.annotatedBitmap.recycle()
+        } finally {
+            detector.close()
+            bitmap.recycle()
+        }
     }
 
     @Test

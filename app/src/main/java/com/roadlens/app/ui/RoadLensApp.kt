@@ -10,7 +10,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -49,15 +50,19 @@ fun RoadLensApp(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
-    var selectedTab by remember { mutableStateOf(RoadLensTab.HOME) }
-    var isSplashVisible by remember(showSplashInitially) { mutableStateOf(showSplashInitially) }
+    var selectedTab by rememberSaveable(stateSaver = RoadLensTabSaver) {
+        mutableStateOf(RoadLensTab.HOME)
+    }
+    var isSplashVisible by rememberSaveable(showSplashInitially) {
+        mutableStateOf(showSplashInitially)
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { /* permissions updated */ }
 
-    LaunchedEffect(showSplashInitially) {
-        if (showSplashInitially) {
+    LaunchedEffect(showSplashInitially, isSplashVisible) {
+        if (showSplashInitially && isSplashVisible) {
             delay(1800)
             isSplashVisible = false
         }
@@ -135,3 +140,8 @@ fun RoadLensApp(
         }
     }
 }
+
+internal val RoadLensTabSaver = Saver<RoadLensTab, String>(
+    save = { it.name },
+    restore = { RoadLensTab.fromSavedName(it) }
+)

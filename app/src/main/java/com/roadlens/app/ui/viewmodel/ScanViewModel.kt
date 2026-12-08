@@ -36,6 +36,7 @@ class ScanViewModel(
 
     private val _uiState = MutableStateFlow(ScanScreenUiState())
     val uiState: StateFlow<ScanScreenUiState> = _uiState.asStateFlow()
+    internal val attachedDetector: RoadDefectDetector get() = detector
     private val evidenceCoordinator = LiveEvidenceCoordinator(repository, evidenceStorage)
     private val telemetryTracker = SessionTelemetryTracker()
     private val persistenceQueue = SessionPersistenceQueue(persistenceScope ?: CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), repository, cancelScopeOnDrain = persistenceScope == null)

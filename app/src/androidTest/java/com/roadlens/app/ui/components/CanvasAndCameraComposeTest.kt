@@ -7,6 +7,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
@@ -308,5 +311,87 @@ class CanvasAndCameraComposeTest {
         assertEquals(77.5946, snap.longitude!!, 0.00001)
         assertEquals(9_500L, snap.gpsTimestampMs)
         assertEquals(frameEntryTime, snap.frameEntryTimestampMs)
+    }
+
+    @Test
+    fun testCameraXLiveScannerView_disposalBeforeFutureCompletes_ignoresLateCompletion() {
+        val pendingListeners = mutableListOf<Pair<Runnable, java.util.concurrent.Executor>>()
+        var futureError: Throwable? = null
+        val pendingFuture = object : com.google.common.util.concurrent.ListenableFuture<androidx.camera.lifecycle.ProcessCameraProvider> {
+            override fun addListener(listener: Runnable, executor: java.util.concurrent.Executor) {
+                pendingListeners += listener to executor
+            }
+            override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
+            override fun isCancelled(): Boolean = false
+            override fun isDone(): Boolean = futureError != null
+            override fun get(): androidx.camera.lifecycle.ProcessCameraProvider {
+                throw java.util.concurrent.ExecutionException(futureError ?: IllegalStateException("pending"))
+            }
+            override fun get(timeout: Long, unit: java.util.concurrent.TimeUnit): androidx.camera.lifecycle.ProcessCameraProvider = get()
+        }
+
+        val showScanner = mutableStateOf(true)
+        var capturedError: Throwable? = null
+
+        activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                val visible by showScanner
+                RoadLensTheme {
+                    if (visible) {
+                        CameraXLiveScannerView(
+                            detector = fakeDetector,
+                            isScanningActive = true,
+                            onCameraError = { capturedError = it },
+                            cameraProviderFutureProvider = { pendingFuture }
+                        )
+                    } else {
+                        androidx.compose.material3.Text("Scanner Disposed")
+                    }
+                }
+            }
+        }
+        ComposeSemanticsTestHelper.waitForIdle()
+        assertEquals(1, pendingListeners.size)
+
+        // Dispose CameraXLiveScannerView before cameraProviderFuture completes
+        activityRule.scenario.onActivity {
+            showScanner.value = false
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Scanner Disposed"))
+
+        // Complete the future after disposal -> listener must ignore it without invoking onCameraError
+        futureError = IllegalStateException("late provider completion")
+        activityRule.scenario.onActivity {
+            val (listener, executor) = pendingListeners.single()
+            executor.execute(listener)
+        }
+        ComposeSemanticsTestHelper.waitForIdle()
+        assertNull(capturedError)
+    }
+
+    @Test
+    fun testCameraXLiveScannerView_realCameraProviderAttachAndDispose_doesNotCrash() {
+        val showScanner = mutableStateOf(true)
+        activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                val visible by showScanner
+                RoadLensTheme {
+                    if (visible) {
+                        CameraXLiveScannerView(
+                            detector = fakeDetector,
+                            isScanningActive = true
+                        )
+                    } else {
+                        androidx.compose.material3.Text("Real Scanner Disposed")
+                    }
+                }
+            }
+        }
+        ComposeSemanticsTestHelper.waitForIdle()
+        Thread.sleep(300L)
+        activityRule.scenario.onActivity {
+            showScanner.value = false
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Real Scanner Disposed"))
     }
 }

@@ -14,5 +14,11 @@ enum class RoadLensTab(
     SCAN(title = "Scan", symbol = "⌕"),
     MAP(title = "Map", symbol = "◈"),
     REPORT(title = "Report", symbol = "▤"),
-    REVIEW(title = "Review", symbol = "✓")
+    REVIEW(title = "Review", symbol = "✓");
+
+    companion object {
+        /** Restores a [RoadLensTab] from its saved enum [name], defaulting to [HOME] if missing or invalid. */
+        fun fromSavedName(savedName: String?): RoadLensTab =
+            entries.firstOrNull { it.name == savedName } ?: HOME
+    }
 }
