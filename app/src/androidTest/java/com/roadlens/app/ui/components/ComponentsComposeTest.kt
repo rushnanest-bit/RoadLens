@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.core.graphics.createBitmap
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.roadlens.app.data.local.entity.DetectionEventEntity
@@ -171,7 +172,7 @@ class ComponentsComposeTest {
 
         activityRule.scenario.onActivity { activity ->
             val file = File(activity.cacheDir, "test_hazard_evidence.png")
-            val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+            val bmp = createBitmap(16, 16)
             FileOutputStream(file).use { out ->
                 bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
             }

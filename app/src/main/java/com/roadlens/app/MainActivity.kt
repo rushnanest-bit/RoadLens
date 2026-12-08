@@ -4,9 +4,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
-import com.roadlens.app.ai.OnnxYoloDetector
+import androidx.annotation.VisibleForTesting
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.roadlens.app.ai.RoadDefectDetector
 import com.roadlens.app.data.local.RoadLensDatabase
 import com.roadlens.app.data.repository.RoadInspectionRepository
@@ -31,31 +31,34 @@ class MainActivity : ComponentActivity() {
     private lateinit var repository: RoadInspectionRepository
 
     private val scanViewModel: ScanViewModel by viewModels {
-        object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                ScanViewModel(yoloDetector, repository, evidenceStorage) as T
+        viewModelFactory {
+            initializer { ScanViewModel(yoloDetector, repository, evidenceStorage) }
         }
     }
 
+    @get:VisibleForTesting
+    internal val detectorForTesting: RoadDefectDetector
+        get() = yoloDetector
+
+    @get:VisibleForTesting
+    internal val scanViewModelForTesting: ScanViewModel
+        get() = scanViewModel
+
     private val mapViewModel: MapViewModel by viewModels {
-        object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = MapViewModel(repository) as T
+        viewModelFactory {
+            initializer { MapViewModel(repository) }
         }
     }
 
     private val reportViewModel: ReportViewModel by viewModels {
-        object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = ReportViewModel(repository) as T
+        viewModelFactory {
+            initializer { ReportViewModel(repository) }
         }
     }
 
     private val reviewViewModel: ReviewViewModel by viewModels {
-        object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = ReviewViewModel(repository) as T
+        viewModelFactory {
+            initializer { ReviewViewModel(repository) }
         }
     }
 
@@ -73,7 +76,7 @@ class MainActivity : ComponentActivity() {
             appVersion = installedAppVersion,
             modelVersion = BuildConfig.MODEL_VERSION
         )
-        yoloDetector = OnnxYoloDetector(applicationContext)
+        yoloDetector = (application as RoadLensApplication).getRoadDefectDetector()
 
         setContent {
             RoadLensTheme {
@@ -85,13 +88,6 @@ class MainActivity : ComponentActivity() {
                     detector = yoloDetector
                 )
             }
-        }
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        if (::yoloDetector.isInitialized) {
-            yoloDetector.close()
         }
     }
 }

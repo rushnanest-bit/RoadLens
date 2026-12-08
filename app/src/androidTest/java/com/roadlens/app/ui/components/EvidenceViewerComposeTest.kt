@@ -1,9 +1,9 @@
 package com.roadlens.app.ui.components
 
-import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.core.graphics.createBitmap
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.roadlens.app.data.local.entity.DetectionEventEntity
@@ -45,7 +45,7 @@ class EvidenceViewerComposeTest {
             val dir = File(activity.cacheDir, "dyn_ev_${System.nanoTime()}").apply { mkdirs() }
             rootDir = dir
             val storage = LocalEvidenceStorage(rootDir = dir, ioDispatcher = Dispatchers.Unconfined)
-            val bmp = Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.DKGRAY) }
+            val bmp = createBitmap(640, 480).apply { eraseColor(Color.DKGRAY) }
             val dets = listOf(
                 RoadDetection(0, "Longitudinal Crack (D00)", 0.87f, 60f, 80f, 280f, 240f, 640, 480),
                 RoadDetection(2, "Alligator Crack (D20)", 0.79f, 320f, 200f, 560f, 400f, 640, 480)

@@ -1,8 +1,8 @@
 package com.roadlens.app.ui.screens
 
-import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.core.graphics.createBitmap
 import androidx.room.Room
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -49,20 +49,6 @@ class ScreensComposeTest {
             activity.setContent {
                 RoadLensTheme {
                     SplashScreen()
-                }
-            }
-        }
-    }
-
-    @Test
-    fun testPlaceholderScreen_directComposition() {
-        activityRule.scenario.onActivity { activity ->
-            activity.setContent {
-                RoadLensTheme {
-                    PlaceholderScreen(
-                        title = "Analytics",
-                        description = "Detailed fleet reporting"
-                    )
                 }
             }
         }
@@ -208,7 +194,7 @@ class ScreensComposeTest {
 
             activityRule.scenario.onActivity {
                 assertTrue(ComposeSemanticsTestHelper.hasText("Van-B"))
-                assertTrue(ComposeSemanticsTestHelper.hasText("Export CSV"))
+                assertTrue(ComposeSemanticsTestHelper.hasText("Export"))
                 assertTrue(ComposeSemanticsTestHelper.hasText("Gate 1 → Depot"))
                 assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Truck-A"))
             }
@@ -224,11 +210,14 @@ class ScreensComposeTest {
     }
 
     @Test
-    fun testReportScreen_exportAllAndIndividualSessionCsv() {
+    fun testReportScreen_exportAllAndIndividualSessionCsvAndPdf() {
         lateinit var db: RoadLensDatabase
         var capturedCsv: String? = null
         var capturedPrefix: String? = null
         var capturedSubject: String? = null
+        var capturedPdfData: com.roadlens.app.domain.util.PdfReportDocumentData? = null
+        var capturedPdfPrefix: String? = null
+        var capturedPdfSubject: String? = null
 
         activityRule.scenario.onActivity { activity ->
             db = Room.inMemoryDatabaseBuilder(activity, RoadLensDatabase::class.java)
@@ -243,8 +232,20 @@ class ScreensComposeTest {
                 )
                 db.detectionEventDao().insertEvents(
                     listOf(
-                        DetectionEventEntity(1L, "rep-1", 2000L, 3, "Pothole", 0.91f, 10f, 10f, 50f, 50f),
+                        DetectionEventEntity(
+                            1L, "rep-1", 2000L, 3, "Pothole", 0.91f, 10f, 10f, 50f, 50f,
+                            reviewStatus = "CONFIRMED", severity = "CRITICAL", reviewedAt = 2500L
+                        ),
                         DetectionEventEntity(2L, "rep-2", 7000L, 0, "Longitudinal Crack", 0.84f, 20f, 20f, 60f, 60f)
+                    )
+                )
+                db.reviewActionDao().insertAction(
+                    com.roadlens.app.data.local.entity.ReviewActionEntity(
+                        actionId = 1L,
+                        eventId = 1L,
+                        action = "CONFIRMED",
+                        reviewerLabel = "Supervisor-X",
+                        actionAt = 2500L
                     )
                 )
             }
@@ -259,6 +260,11 @@ class ScreensComposeTest {
                             capturedCsv = csv
                             capturedPrefix = prefix
                             capturedSubject = subject
+                        },
+                        onSharePdf = { pdfData, prefix, subject ->
+                            capturedPdfData = pdfData
+                            capturedPdfPrefix = prefix
+                            capturedPdfSubject = subject
                         }
                     )
                 }
@@ -268,31 +274,75 @@ class ScreensComposeTest {
         try {
             assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Truck-A"))
 
-            // 1. Export All Data
+            // 1. Unified Export dropdown -> Export as CSV & Export as PDF
             activityRule.scenario.onActivity {
-                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export CSV"))
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export"))
             }
-            ComposeSemanticsTestHelper.waitForIdle()
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export as CSV"))
+            assertTrue(ComposeSemanticsTestHelper.hasText("Export as PDF"))
+            activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export as CSV"))
+            }
+            assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Export as CSV"))
+            assertTrue(ComposeSemanticsTestHelper.waitUntil { capturedCsv != null })
             assertTrue(capturedCsv?.contains("rep-1") == true)
             assertTrue(capturedCsv?.contains("rep-2") == true)
+            assertTrue(capturedCsv?.contains(",CONFIRMED,CRITICAL,") == true)
+            assertTrue(capturedCsv?.contains("Supervisor-X") == true)
             assertTrue(capturedPrefix == "roadlens_inspection_report")
 
-            // 2. Select Individual Session and Export Session CSV
+            activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export"))
+            }
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export as PDF"))
+            activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export as PDF"))
+            }
+            assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Export as PDF"))
+            assertTrue(ComposeSemanticsTestHelper.waitUntil { capturedPdfData != null })
+            assertTrue(capturedPdfData?.isSingleSession == false)
+            assertTrue(capturedPdfData?.summary?.criticalCount == 1)
+            assertTrue(capturedPdfData?.summary?.totalAuditActions == 1)
+            assertTrue(capturedPdfPrefix == "roadlens_inspection_report")
+
+            // 2. Select Individual Session and Export Session CSV & PDF
             capturedCsv = null
+            capturedPdfData = null
             activityRule.scenario.onActivity {
                 assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Truck-A"))
             }
-            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export Session CSV"))
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export Report"))
             activityRule.scenario.onActivity {
-                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export Session CSV"))
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export Report"))
             }
-            ComposeSemanticsTestHelper.waitForIdle()
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export as CSV"))
+            assertTrue(ComposeSemanticsTestHelper.hasText("Export as PDF"))
+            activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export as CSV"))
+            }
+            assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Export as CSV"))
+            assertTrue(ComposeSemanticsTestHelper.waitUntil { capturedCsv != null })
             assertTrue(capturedCsv?.contains("rep-1") == true)
             assertTrue(capturedCsv?.contains("Pothole") == true)
+            assertTrue(capturedCsv?.contains("CRITICAL") == true)
             assertTrue(capturedCsv?.contains("rep-2") == false)
             assertTrue(capturedCsv?.contains("Longitudinal Crack") == false)
             assertTrue(capturedPrefix == "roadlens_session_rep-1")
             assertTrue(capturedSubject == "RoadLens Session Report - Truck-A")
+
+            activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export Report"))
+            }
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export as PDF"))
+            activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export as PDF"))
+            }
+            assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Export as PDF"))
+            assertTrue(ComposeSemanticsTestHelper.waitUntil { capturedPdfData != null })
+            assertTrue(capturedPdfData?.isSingleSession == true)
+            assertTrue(capturedPdfData?.defects?.size == 1)
+            assertTrue(capturedPdfPrefix == "roadlens_session_rep-1")
+            assertTrue(capturedPdfSubject == "RoadLens Session Report - Truck-A (PDF)")
         } finally {
             db.close()
         }
@@ -307,7 +357,7 @@ class ScreensComposeTest {
         activityRule.scenario.onActivity { activity ->
             evidenceRoot = java.io.File(activity.cacheDir, "report_ev_${System.nanoTime()}").apply { mkdirs() }
             val storage = LocalEvidenceStorage(rootDir = evidenceRoot, ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined)
-            val bmp = Bitmap.createBitmap(80, 60, Bitmap.Config.ARGB_8888)
+            val bmp = createBitmap(80, 60)
             val det = RoadDetection(3, "Pothole", 0.90f, 10f, 10f, 50f, 50f, 80, 60)
             val paths = runBlocking { storage.saveDetectionEvidence("rep-snap-1", bmp, listOf(det), 2000L) }
             bmp.recycle()

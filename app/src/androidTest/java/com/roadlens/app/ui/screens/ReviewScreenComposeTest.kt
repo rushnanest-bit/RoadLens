@@ -3,6 +3,7 @@ package com.roadlens.app.ui.screens
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.core.graphics.createBitmap
 import androidx.room.Room
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -46,7 +47,7 @@ class ReviewScreenComposeTest {
 
         activityRule.scenario.onActivity { activity ->
             evidenceFile = File(activity.cacheDir, "rev_thumb_${System.nanoTime()}.png")
-            val bmp = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+            val bmp = createBitmap(32, 32)
             FileOutputStream(evidenceFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bmp.recycle()
 

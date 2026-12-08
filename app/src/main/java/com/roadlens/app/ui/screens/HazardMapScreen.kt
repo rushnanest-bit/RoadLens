@@ -55,34 +55,27 @@ fun HazardMapScreen(
 
     val locationTracker = remember { LocationTracker(context) }
     val userLocation by locationTracker.currentLocation.collectAsState()
-    val hasLocationPermission = remember {
-        (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) ||
-            (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED)
-    }
+    val hasLocationPermission = (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) ||
+        (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED)
 
     var maplibreMapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
-    val mapView = remember { MapView(context) }
+    val mapView = remember(lifecycleOwner) { MapView(context) }
+    val mapLifecycleController = remember(mapView) { MapViewLifecycleController(mapView) { maplibreMapInstance = null } }
     var hasCenteredUserLocation by remember { mutableStateOf(false) }
     var searchedLocation by remember { mutableStateOf<SearchLocationResult?>(null) }
     var isSearching by remember { mutableStateOf(false) }
     val currentHazardsState = rememberUpdatedState(hazards)
 
-    DisposableEffect(lifecycleOwner, hasLocationPermission) {
+    DisposableEffect(lifecycleOwner, locationTracker, hasLocationPermission) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> { mapView.onResume(); if (hasLocationPermission) locationTracker.startTracking() }
-                Lifecycle.Event.ON_PAUSE -> { mapView.onPause(); locationTracker.stopTracking() }
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
-                Lifecycle.Event.ON_DESTROY -> mapView.onDestroy()
+                Lifecycle.Event.ON_RESUME -> if (hasLocationPermission) locationTracker.startTracking()
+                Lifecycle.Event.ON_PAUSE -> locationTracker.stopTracking()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) mapView.onStart()
-        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) mapView.onResume()
-        if (hasLocationPermission) locationTracker.startTracking()
-        onDispose { locationTracker.stopTracking(); lifecycleOwner.lifecycle.removeObserver(observer); mapView.onDestroy() }
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer); locationTracker.stopTracking() }
     }
 
     // Automatically focus on user's location when opened
@@ -123,25 +116,33 @@ fun HazardMapScreen(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        AndroidView(
-            factory = {
-                mapView.apply {
-                    onCreate(null)
-                    onStart()
-                    onResume()
-                    getMapAsync { map ->
-                        val initialTarget = userLocation?.let { LatLng(it.latitude, it.longitude) } ?: LatLng(12.9716, 77.5946)
-                        map.cameraPosition = CameraPosition.Builder().target(initialTarget).zoom(15.0).build()
-                        map.setStyle(RoadMapStyle.createStyleBuilder()) { maplibreMapInstance = map }
-                        map.setOnMarkerClickListener { marker ->
-                            val clicked = currentHazardsState.value.firstOrNull { marker.title?.endsWith("(#${it.eventId})") == true }
-                            if (clicked != null) { viewModel.selectHazard(clicked); true } else false
+        key(lifecycleOwner, mapView) {
+            DisposableEffect(lifecycleOwner, mapLifecycleController) {
+                mapLifecycleController.onCreate()
+                val observer = LifecycleEventObserver { _, event -> mapLifecycleController.onLifecycleEvent(event) }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer); mapLifecycleController.destroy() }
+            }
+
+            AndroidView(
+                factory = {
+                    mapLifecycleController.onCreate()
+                    mapView.apply {
+                        getMapAsync { map ->
+                            if (mapLifecycleController.isDestroyed) return@getMapAsync
+                            val initialTarget = userLocation?.let { LatLng(it.latitude, it.longitude) } ?: LatLng(12.9716, 77.5946)
+                            map.cameraPosition = CameraPosition.Builder().target(initialTarget).zoom(15.0).build()
+                            map.setStyle(RoadMapStyle.createStyleBuilder()) { if (!mapLifecycleController.isDestroyed) maplibreMapInstance = map }
+                            map.setOnMarkerClickListener { marker ->
+                                val clicked = currentHazardsState.value.firstOrNull { marker.title?.endsWith("(#${it.eventId})") == true }
+                                if (clicked != null) { viewModel.selectHazard(clicked); true } else false
+                            }
                         }
                     }
-                }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         MapTopFilterBar(
             hazardCount = hazards.size,

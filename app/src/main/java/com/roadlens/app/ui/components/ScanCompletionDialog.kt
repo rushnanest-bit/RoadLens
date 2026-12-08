@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.roadlens.app.domain.util.GeoDistanceHelper
 import com.roadlens.app.ui.viewmodel.SessionSummaryData
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -57,6 +58,13 @@ fun ScanCompletionDialog(
                         Text("${summary.startLocation} → ${summary.stopLocation}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = navy)
                         Spacer(Modifier.height(2.dp))
                         Text(timeFormat.format(Date(summary.completedAt)), fontSize = 10.sp, color = Color(0xFF9CA3AF))
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Distance: ${GeoDistanceHelper.formatDistance(summary.distanceM)} • ${summary.totalAnalyzedFrames} frames • ${summary.validGpsFixCount} GPS fixes",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF0EA5A4)
+                        )
                     }
                 }
 

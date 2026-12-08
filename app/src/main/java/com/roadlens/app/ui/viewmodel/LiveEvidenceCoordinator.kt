@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import com.roadlens.app.data.repository.RoadInspectionRepository
 import com.roadlens.app.data.storage.EvidencePaths
 import com.roadlens.app.data.storage.EvidenceStorage
+import com.roadlens.app.domain.model.FrameGpsSnapshot
 import com.roadlens.app.domain.model.RoadDetection
 import com.roadlens.app.domain.util.LiveDetectionDeduplicator
 import kotlinx.coroutines.CancellationException
@@ -38,6 +39,7 @@ internal class LiveEvidenceCoordinator(
         accuracy: Float?,
         frameBitmap: Bitmap?,
         gpsTimestampMs: Long? = null,
+        gpsSnapshot: FrameGpsSnapshot? = null,
         recycleOnce: () -> Unit
     ) {
         var saved: EvidencePaths? = null
@@ -62,7 +64,8 @@ internal class LiveEvidenceCoordinator(
                     accuracy = accuracy,
                     evidencePath = saved?.annotatedPath,
                     originalEvidencePath = saved?.originalPath,
-                    gpsTimestampMs = gpsTimestampMs
+                    gpsTimestampMs = gpsTimestampMs,
+                    gpsSnapshot = gpsSnapshot
                 )
                 committed = true
             } catch (dbErr: Throwable) {

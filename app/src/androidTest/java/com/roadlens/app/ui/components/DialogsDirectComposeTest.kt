@@ -1,11 +1,11 @@
 package com.roadlens.app.ui.components
 
-import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.graphics.createBitmap
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.roadlens.app.data.local.entity.DetectionEventEntity
@@ -255,7 +255,7 @@ class DialogsDirectComposeTest {
             assertTrue(ComposeSemanticsTestHelper.hasText("Alligator Crack"))
             assertTrue(ComposeSemanticsTestHelper.hasText("GPS: N/A, N/A"))
             assertTrue(ComposeSemanticsTestHelper.hasText("78%"))
-            assertTrue(ComposeSemanticsTestHelper.hasText("Export Session CSV"))
+            assertTrue(ComposeSemanticsTestHelper.hasText("Export Report"))
             assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Close"))
         }
         ComposeSemanticsTestHelper.waitForIdle()
@@ -263,8 +263,9 @@ class DialogsDirectComposeTest {
     }
 
     @Test
-    fun testSessionDetailDialog_exportSessionCsvInvokesCallback() {
-        var exported = false
+    fun testSessionDetailDialog_exportSessionCsvAndPdfInvokeCallbacks() {
+        var exportedCsv = false
+        var exportedPdf = false
         val session = ScanSessionEntity(
             sessionId = "session-export",
             vehicleLabel = "Patrol-11",
@@ -279,17 +280,33 @@ class DialogsDirectComposeTest {
                     SessionDetailDialog(
                         detail = detail,
                         onDismiss = {},
-                        onExportCsv = { exported = true }
+                        onExportCsv = { exportedCsv = true },
+                        onExportPdf = { exportedPdf = true }
                     )
                 }
             }
         }
-        ComposeSemanticsTestHelper.waitForIdle()
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export Report"))
         activityRule.scenario.onActivity {
-            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export Session CSV"))
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export Report"))
         }
-        ComposeSemanticsTestHelper.waitForIdle()
-        assertTrue(exported)
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export as CSV"))
+        assertTrue(ComposeSemanticsTestHelper.hasText("Export as PDF"))
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export as CSV"))
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Export as CSV"))
+
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export Report"))
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export as PDF"))
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export as PDF"))
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Export as PDF"))
+        assertTrue(exportedCsv)
+        assertTrue(exportedPdf)
     }
 
     @Test
@@ -340,7 +357,7 @@ class DialogsDirectComposeTest {
             val dir = File(activity.cacheDir, "dialog_ev_${System.nanoTime()}").apply { mkdirs() }
             rootDir = dir
             val storage = LocalEvidenceStorage(rootDir = dir, ioDispatcher = Dispatchers.Unconfined)
-            val bmp = Bitmap.createBitmap(120, 90, Bitmap.Config.ARGB_8888)
+            val bmp = createBitmap(120, 90)
             val det = RoadDetection(3, "Pothole", 0.93f, 20f, 20f, 80f, 70f, 120, 90)
             val paths = runBlocking { storage.saveDetectionEvidence("sess-ev", bmp, listOf(det), 1700000010000L) }
             bmp.recycle()

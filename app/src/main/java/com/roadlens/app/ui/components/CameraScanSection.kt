@@ -1,8 +1,10 @@
 package com.roadlens.app.ui.components
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -19,7 +21,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.roadlens.app.ai.RoadDefectDetector
 import com.roadlens.app.data.location.LocationTracker
+import com.roadlens.app.domain.model.FrameGpsSnapshot
 import com.roadlens.app.domain.model.RoadDetection
+import com.roadlens.app.domain.util.GeoDistanceHelper
 import com.roadlens.app.domain.util.GpsFixStatus
 import com.roadlens.app.domain.util.GpsQualityHelper
 import com.roadlens.app.domain.util.PermissionHelper
@@ -32,19 +36,24 @@ import com.roadlens.app.ui.viewmodel.ScanViewModel
  * Strictly under 200 lines per project engineering rules.
  */
 @Composable
-fun CameraScanSection(
+fun CameraScanSection(cameraState: CameraScanUiState, viewModel: ScanViewModel, detector: RoadDefectDetector, onNavigateToReport: () -> Unit = {}) =
+    CameraScanSectionContent(cameraState, viewModel, detector, onNavigateToReport, scannerContent = null)
+
+@VisibleForTesting(otherwise = VisibleForTesting.NONE)
+@Composable
+internal fun CameraScanSection(
+    cameraState: CameraScanUiState, viewModel: ScanViewModel, detector: RoadDefectDetector,
+    scannerContent: @Composable (RoadDefectDetector, Boolean, (List<RoadDetection>, Long) -> Unit) -> Unit,
+    onNavigateToReport: () -> Unit = {}
+) = CameraScanSectionContent(cameraState, viewModel, detector, onNavigateToReport, scannerContent = scannerContent)
+
+@Composable
+private fun CameraScanSectionContent(
     cameraState: CameraScanUiState,
     viewModel: ScanViewModel,
     detector: RoadDefectDetector,
-    onNavigateToReport: () -> Unit = {},
-    scannerContent: @Composable (
-        detector: RoadDefectDetector,
-        isScanningActive: Boolean,
-        onFrameAnalyzed: (List<RoadDetection>, Long) -> Unit
-    ) -> Unit = { det, active, onFrame ->
-        CameraXLiveScannerView(detector = det, isScanningActive = active, onFrameAnalyzed = onFrame)
-    },
-    useDefaultCameraScanner: Boolean = false
+    onNavigateToReport: () -> Unit,
+    scannerContent: (@Composable (RoadDefectDetector, Boolean, (List<RoadDetection>, Long) -> Unit) -> Unit)?
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -70,12 +79,20 @@ fun CameraScanSection(
         onDispose { locationTracker.stopTracking() }
     }
 
+    LaunchedEffect(location, cameraState.isScanning, cameraState.isPaused) {
+        val loc = location ?: return@LaunchedEffect
+        if (cameraState.isScanning && !cameraState.isPaused) {
+            viewModel.recordLiveLocation(
+                loc.latitude, loc.longitude, if (loc.hasAccuracy()) loc.accuracy else null, loc.time,
+                gpsElapsedRealtimeNanos = loc.elapsedRealtimeNanos,
+                referenceElapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+            )
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         hasPermissions = PermissionHelper.hasAllScanPermissions(context)
-        if (!hasPermissions) {
-            isSettingsMode = true
-            showPermissionDialog = true
-        }
+        if (!hasPermissions) { isSettingsMode = true; showPermissionDialog = true }
     }
 
     if (showPermissionDialog) {
@@ -92,7 +109,8 @@ fun CameraScanSection(
         StartScanDialog(
             initialVehicle = currentVehicle,
             onDismiss = { showStartDialog = false },
-            onConfirm = { v, l -> viewModel.startCameraScan(v, l); showStartDialog = false }
+            onConfirm = { v, l -> viewModel.startCameraScan(v, l); showStartDialog = false },
+            onConfirmDetails = { v, l, r, op -> viewModel.startCameraScan(v, l, r, op); showStartDialog = false }
         )
     }
 
@@ -105,64 +123,49 @@ fun CameraScanSection(
     }
 
     cameraState.completedSummary?.let { summary ->
-        ScanCompletionDialog(
-            summary = summary,
-            onViewReport = {
-                viewModel.dismissCompletionSummary()
-                onNavigateToReport()
-            },
-            onDismiss = { viewModel.dismissCompletionSummary() }
-        )
+        ScanCompletionDialog(summary = summary, onViewReport = { viewModel.dismissCompletionSummary(); onNavigateToReport() }, onDismiss = { viewModel.dismissCompletionSummary() })
     }
 
     val (brandNavy, amberPause, dangerRed) = Triple(Color(0xFF0B1F3A), Color(0xFFF59E0B), Color(0xFFDC2626))
 
     if (!cameraState.isScanning) {
         PreScanDashboard(
-            isModelLoaded = detector.isModelLoaded(),
-            lastSession = cameraState.recentSessions.firstOrNull(),
-            lastSessionHazards = cameraState.lastSessionHazards,
-            lastSessionPotholes = cameraState.lastSessionPotholes,
-            lastSessionCracks = cameraState.lastSessionCracks,
+            isModelLoaded = detector.isModelLoaded(), lastSession = cameraState.recentSessions.firstOrNull(),
+            lastSessionHazards = cameraState.lastSessionHazards, lastSessionPotholes = cameraState.lastSessionPotholes,
+            lastSessionCracks = cameraState.lastSessionCracks, onViewReport = onNavigateToReport,
             onStartScan = {
-                if (!PermissionHelper.hasAllScanPermissions(context)) {
-                    isSettingsMode = false
-                    showPermissionDialog = true
-                } else if (viewModel.checkModelAvailability()) {
-                    showStartDialog = true
-                }
-            },
-            onViewReport = onNavigateToReport
+                if (!PermissionHelper.hasAllScanPermissions(context)) { isSettingsMode = false; showPermissionDialog = true }
+                else if (viewModel.checkModelAvailability()) showStartDialog = true
+            }
         )
     } else {
-        if (useDefaultCameraScanner) {
+        if (scannerContent == null) {
             CameraXLiveScannerView(
-                detector = detector,
-                isScanningActive = !cameraState.isPaused,
-                onFrameCaptured = { dets, time, frameBmp: Bitmap? ->
-                    val loc = locationTracker.currentLocation.value
-                    viewModel.processCameraFrame(dets, time, loc?.latitude, loc?.longitude, loc?.accuracy, frameBmp, loc?.time)
+                detector = detector, isScanningActive = !cameraState.isPaused,
+                locationProvider = { locationTracker.currentLocation.value },
+                onFrameCaptured = { dets, time, frameBmp: Bitmap?, gpsSnapshot: FrameGpsSnapshot? ->
+                    viewModel.processCameraFrame(dets, time, frameBitmap = frameBmp, gpsSnapshot = gpsSnapshot)
                 }
             )
         } else {
-            scannerContent(detector, !cameraState.isPaused) { dets, time ->
-                val loc = locationTracker.currentLocation.value
-                viewModel.processCameraFrame(dets, time, loc?.latitude, loc?.longitude, loc?.accuracy, gpsTimestampMs = loc?.time)
-            }
+            scannerContent(detector, !cameraState.isPaused) { dets, time -> viewModel.processCameraFrame(dets, time) }
         }
 
         Spacer(Modifier.height(10.dp))
-        val (gpsStatus, gpsLabel) = GpsQualityHelper.formatStatusLabel(location, System.currentTimeMillis())
+        val (gpsStatus, gpsLabel) = GpsQualityHelper.formatStatusLabel(location, System.currentTimeMillis(), SystemClock.elapsedRealtimeNanos())
         val gpsColor = when (gpsStatus) {
             GpsFixStatus.ACQUIRING -> Color(0xFF6B7280)
             GpsFixStatus.LOCKED -> Color(0xFF16A34A)
             GpsFixStatus.STALE, GpsFixStatus.WEAK -> Color(0xFFD97706)
         }
         Surface(color = Color.White, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Surface(color = gpsColor, shape = RoundedCornerShape(4.dp), modifier = Modifier.size(8.dp)) {}
-                Spacer(Modifier.width(8.dp))
-                Text(gpsLabel, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = gpsColor)
+            Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Surface(color = gpsColor, shape = RoundedCornerShape(4.dp), modifier = Modifier.size(8.dp)) {}
+                    Spacer(Modifier.width(8.dp))
+                    Text(gpsLabel, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = gpsColor)
+                }
+                Text("${GeoDistanceHelper.formatDistance(cameraState.distanceM)} • ${cameraState.totalAnalyzedFrames}f", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = brandNavy)
             }
         }
 
@@ -173,15 +176,12 @@ fun CameraScanSection(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             Button(
                 onClick = { if (cameraState.isPaused) viewModel.resumeCameraScan() else viewModel.pauseCameraScan() },
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(containerColor = if (cameraState.isPaused) brandNavy else amberPause),
-                shape = RoundedCornerShape(12.dp)
+                modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = if (cameraState.isPaused) brandNavy else amberPause)
             ) { Text(if (cameraState.isPaused) "Resume Scan" else "Pause Scan", color = Color.White, fontWeight = FontWeight.SemiBold) }
             Button(
-                onClick = { showStopDialog = true },
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(containerColor = dangerRed),
-                shape = RoundedCornerShape(12.dp)
+                onClick = { showStopDialog = true }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = dangerRed)
             ) { Text("Stop Scan", color = Color.White, fontWeight = FontWeight.SemiBold) }
         }
 

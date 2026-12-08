@@ -19,10 +19,13 @@ import androidx.compose.ui.window.Dialog
 fun StartScanDialog(
     initialVehicle: String,
     onDismiss: () -> Unit,
-    onConfirm: (vehicleRegistration: String, startLocation: String) -> Unit
+    onConfirm: (vehicleRegistration: String, startLocation: String) -> Unit,
+    onConfirmDetails: ((vehicleRegistration: String, startLocation: String, routeLabel: String?, operatorLabel: String?) -> Unit)? = null
 ) {
     var vehicleInput by remember { mutableStateOf(initialVehicle) }
     var locationInput by remember { mutableStateOf("") }
+    var routeInput by remember { mutableStateOf("") }
+    var operatorInput by remember { mutableStateOf("") }
     var isError by remember { mutableStateOf(false) }
 
     val brandNavy = Color(0xFF0B1F3A)
@@ -36,9 +39,9 @@ fun StartScanDialog(
             Column(modifier = Modifier.padding(22.dp)) {
                 Text("Start Live Fleet Scan", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = brandNavy)
                 Spacer(Modifier.height(6.dp))
-                Text("Enter vehicle and starting location details to track this inspection session.", fontSize = 13.sp, color = Color(0xFF6B7280))
+                Text("Enter vehicle and route details to track this inspection session.", fontSize = 13.sp, color = Color(0xFF6B7280))
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
                 OutlinedTextField(
                     value = vehicleInput,
                     onValueChange = { vehicleInput = it.uppercase(); isError = false },
@@ -48,7 +51,7 @@ fun StartScanDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = locationInput,
                     onValueChange = { locationInput = it; isError = false },
@@ -58,12 +61,32 @@ fun StartScanDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = routeInput,
+                    onValueChange = { routeInput = it },
+                    label = { Text("Route Name (Optional)") },
+                    placeholder = { Text("NH-44 Northbound") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = operatorInput,
+                    onValueChange = { operatorInput = it },
+                    label = { Text("Operator Name (Optional)") },
+                    placeholder = { Text("Driver / Technician") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
                 if (isError) {
                     Spacer(Modifier.height(6.dp))
                     Text("Please enter both vehicle registration and start location.", color = Color(0xFFDC2626), fontSize = 12.sp)
                 }
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(18.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss) {
                         Text("Cancel", color = Color(0xFF6B7280), fontWeight = FontWeight.SemiBold)
@@ -75,6 +98,8 @@ fun StartScanDialog(
                             val cleanLoc = locationInput.trim()
                             if (cleanVeh.isBlank() || cleanLoc.isBlank()) {
                                 isError = true
+                            } else if (onConfirmDetails != null) {
+                                onConfirmDetails(cleanVeh, cleanLoc, routeInput.trim().ifBlank { null }, operatorInput.trim().ifBlank { null })
                             } else {
                                 onConfirm(cleanVeh, cleanLoc)
                             }

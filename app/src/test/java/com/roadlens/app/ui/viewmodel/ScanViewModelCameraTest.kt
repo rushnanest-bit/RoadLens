@@ -157,4 +157,37 @@ class ScanViewModelCameraTest {
         viewModel.dismissCompletionSummary()
         assertNull(viewModel.uiState.value.cameraState.completedSummary)
     }
+
+    @Test
+    fun liveLocationAndFrames_accumulateRouteTelemetryIntoCompletionSummary() = runTest {
+        viewModel.startCameraScan(
+            vehicleLabel = "KA-09-ZZ-4455",
+            startLocation = "West Depot",
+            routeLabel = "NH-44 Corridor",
+            operatorLabel = "Driver Alex"
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        viewModel.recordLiveLocation(12.9716, 77.5946, 5f, gpsTimestampMs = 10_000L, referenceTimestampMs = 10_000L)
+        viewModel.processCameraFrame(emptyList(), timestampMs = 11_000L, lat = 12.9718, lon = 77.5946, accuracy = 5f, gpsTimestampMs = 11_000L)
+        viewModel.processCameraFrame(emptyList(), timestampMs = 12_000L, lat = 12.9720, lon = 77.5946, accuracy = 5f, gpsTimestampMs = 12_000L)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val activeState = viewModel.uiState.value.cameraState
+        assertEquals("NH-44 Corridor", activeState.routeLabel)
+        assertEquals("Driver Alex", activeState.operatorLabel)
+        assertEquals(2, activeState.totalAnalyzedFrames)
+        assertEquals(3, activeState.validGpsFixCount)
+        assertTrue(activeState.distanceM in 40f..50f)
+
+        viewModel.stopCameraScan("East Hub")
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val summary = viewModel.uiState.value.cameraState.completedSummary!!
+        assertEquals("NH-44 Corridor", summary.routeLabel)
+        assertEquals("Driver Alex", summary.operatorLabel)
+        assertEquals(2, summary.totalAnalyzedFrames)
+        assertEquals(3, summary.validGpsFixCount)
+        assertTrue(summary.distanceM in 40f..50f)
+    }
 }

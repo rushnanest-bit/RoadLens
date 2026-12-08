@@ -107,7 +107,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run JVM unit tests and unit JaCoCo report
-        run: ./gradlew testDebugUnitTest jacocoTestReport --no-daemon
+        run: ./gradlew testIsolatedTestUnitTest jacocoTestReport --no-daemon
 
       - name: Run static analysis / Android Lint (KPI 4.4 / 4.6)
         run: |
@@ -134,7 +134,7 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: roadlens-unit-test-reports
-          path: app/build/reports/tests/testDebugUnitTest/
+          path: app/build/reports/tests/testIsolatedTestUnitTest/
 
       - name: Upload unit coverage reports
         if: always()
@@ -290,7 +290,7 @@ jobs:
           disk-size: 4096M
           disable-animations: true
           emulator-options: -no-snapshot-load -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: ./gradlew testDebugUnitTest connectedDebugAndroidTest jacocoCombinedReport --no-daemon
+          script: ./gradlew testIsolatedTestUnitTest connectedIsolatedTestAndroidTest jacocoCombinedReport --no-daemon
 
       - name: Upload instrumented test reports
         if: always()

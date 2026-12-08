@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.dp
 import com.roadlens.app.ai.RoadDefectDetector
 import com.roadlens.app.ai.YoloConstants.CLASS_COLORS
+import com.roadlens.app.domain.model.FrameGpsSnapshot
 import com.roadlens.app.domain.model.RoadDetection
 import com.roadlens.app.domain.util.OverlayScaleMode
 import com.roadlens.app.domain.util.PreviewOverlayTransform
@@ -19,13 +20,15 @@ import java.util.Locale
 import kotlin.math.max
 
 /**
- * Result of analyzing a camera frame along with an optional upright immutable snapshot copy.
+ * Result of analyzing a camera frame along with an optional upright immutable snapshot copy
+ * and the frame-entry GPS snapshot captured before YOLO inference.
  */
 internal data class CameraFrameAnalysis(
     val detections: List<RoadDetection>,
     val snapshotBitmap: Bitmap?,
     val imageWidth: Int,
-    val imageHeight: Int
+    val imageHeight: Int,
+    val gpsSnapshot: FrameGpsSnapshot? = null
 )
 
 internal fun shouldAnalyzeCameraFrame(
@@ -35,6 +38,28 @@ internal fun shouldAnalyzeCameraFrame(
     minIntervalMs: Long = 1000L
 ): Boolean = isScanningActive && (nowMs - lastAnalyzedMs >= minIntervalMs)
 
+internal fun processImageProxyWithCloser(
+    isScanningActive: Boolean,
+    nowMs: Long,
+    lastAnalyzedMs: Long,
+    onUpdateLastAnalyzedMs: (Long) -> Unit,
+    closeImage: () -> Unit,
+    analyze: () -> CameraFrameAnalysis?,
+    onAnalysisReady: (CameraFrameAnalysis) -> Unit
+) {
+    try {
+        if (shouldAnalyzeCameraFrame(isScanningActive, nowMs, lastAnalyzedMs)) {
+            onUpdateLastAnalyzedMs(nowMs)
+            val analysis = analyze()
+            if (analysis != null) {
+                onAnalysisReady(analysis)
+            }
+        }
+    } finally {
+        closeImage()
+    }
+}
+
 internal fun processCameraFrameBitmap(
     rawBitmap: Bitmap?,
     rotationDegrees: Int,
@@ -42,11 +67,29 @@ internal fun processCameraFrameBitmap(
 ): List<RoadDetection>? =
     analyzeCameraFrameWithSnapshot(rawBitmap, rotationDegrees, detector, captureSnapshot = false)?.detections
 
+internal fun captureAndAnalyzeCameraFrame(
+    rawBitmapProvider: () -> Bitmap?,
+    rotationDegrees: Int,
+    detector: RoadDefectDetector,
+    captureSnapshot: Boolean,
+    gpsSnapshotProvider: () -> FrameGpsSnapshot
+): CameraFrameAnalysis? {
+    val frameGpsSnapshot = gpsSnapshotProvider()
+    return analyzeCameraFrameWithSnapshot(
+        rawBitmap = rawBitmapProvider(),
+        rotationDegrees = rotationDegrees,
+        detector = detector,
+        captureSnapshot = captureSnapshot,
+        gpsSnapshot = frameGpsSnapshot
+    )
+}
+
 internal fun analyzeCameraFrameWithSnapshot(
     rawBitmap: Bitmap?,
     rotationDegrees: Int,
     detector: RoadDefectDetector,
-    captureSnapshot: Boolean = true
+    captureSnapshot: Boolean = true,
+    gpsSnapshot: FrameGpsSnapshot? = null
 ): CameraFrameAnalysis? {
     if (rawBitmap == null) return null
     val uprightBitmap = if (rotationDegrees != 0) {
@@ -65,7 +108,7 @@ internal fun analyzeCameraFrameWithSnapshot(
         } else {
             null
         }
-        CameraFrameAnalysis(detections, snapshotCopy, uprightBitmap.width, uprightBitmap.height)
+        CameraFrameAnalysis(detections, snapshotCopy, uprightBitmap.width, uprightBitmap.height, gpsSnapshot)
     } finally {
         if (!uprightBitmap.isRecycled) uprightBitmap.recycle()
     }

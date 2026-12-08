@@ -104,4 +104,40 @@ class GpsQualityHelperTest {
         assertEquals(GpsFixStatus.ACQUIRING, status)
         assertEquals("GPS: Acquiring satellite fix...", label)
     }
+
+    @Test
+    fun captureFrameSnapshot_preservesSeparateTimestampsAndRejectsStaleOrInaccurate() {
+        val valid = GpsQualityHelper.captureFrameSnapshot(12.9716, 77.5946, 10f, 94_000L, 100_000L)
+        assertTrue(valid.isValidGps)
+        assertEquals(94_000L, valid.gpsTimestampMs)
+        assertEquals(100_000L, valid.frameEntryTimestampMs)
+
+        val stale = GpsQualityHelper.captureFrameSnapshot(12.9716, 77.5946, 10f, 89_000L, 100_000L)
+        assertFalse(stale.isValidGps)
+        assertTrue(stale.isStale)
+        assertNull(stale.latitude)
+        assertNull(stale.longitude)
+        assertEquals("UNLOCATED", stale.locationSource)
+
+        val inaccurate = GpsQualityHelper.captureFrameSnapshot(12.9716, 77.5946, 25.1f, 99_000L, 100_000L)
+        assertFalse(inaccurate.isValidGps)
+        assertNull(inaccurate.latitude)
+        assertEquals("UNLOCATED", inaccurate.locationSource)
+    }
+
+    @Test
+    fun resolveDetectionGps_neverFallsBackToNewerLocationWhenSnapshotIsUnlocated() {
+        val unlocatedSnap = GpsQualityHelper.captureFrameSnapshot(null, null, null, null, 100_000L)
+        val resolved = GpsQualityHelper.resolveDetectionGps(
+            snapshot = unlocatedSnap,
+            fallbackLat = 12.9716,
+            fallbackLon = 77.5946,
+            fallbackAccuracyM = 5f,
+            fallbackGpsTimestampMs = 101_000L,
+            fallbackFrameTimestampMs = 101_000L
+        )
+        assertEquals("UNLOCATED", resolved.locationSource)
+        assertNull(resolved.latitude)
+        assertNull(resolved.longitude)
+    }
 }

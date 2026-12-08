@@ -3,30 +3,50 @@ package com.roadlens.app.domain.util
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
+import androidx.core.content.IntentCompat
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.roadlens.app.data.local.RoadLensDatabase
 import com.roadlens.app.data.local.entity.DetectionEventEntity
+import com.roadlens.app.data.local.entity.ReviewActionEntity
 import com.roadlens.app.data.local.entity.ScanSessionEntity
+import com.roadlens.app.data.repository.RoadInspectionRepository
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 /**
- * Instrumented test verifying CSV file persistence, FileProvider URI creation,
- * and share chooser Intent construction without requiring an external app.
+ * Instrumented test verifying UTF-8 BOM CSV & PDF file persistence, multi-page PdfDocument rendering,
+ * stale cache cleanup, FileProvider ClipData/URI permissions, and Room transaction export snapshots.
  */
 @RunWith(AndroidJUnit4::class)
 class ReportExportHelperInstrumentedTest {
 
     @Test
-    fun testShareCsvReport_writesExportFileAndBuildsChooserIntent() {
+    fun testShareCsvReport_writesUtf8BomExportFileCleansStaleCacheAndBuildsChooserIntent() {
         val baseContext = ApplicationProvider.getApplicationContext<Context>()
-        val exportDir = File(baseContext.cacheDir, "exports")
+        val exportDir = File(baseContext.cacheDir, "exports").apply { mkdirs() }
         exportDir.listFiles()?.forEach { it.delete() }
+
+        val staleFile = File(exportDir, "stale_old.csv").apply {
+            writeText("old")
+            setLastModified(System.currentTimeMillis() - (25L * 60L * 60L * 1000L))
+        }
+        val recentFile = File(exportDir, "recent_keep.csv").apply {
+            writeText("recent")
+        }
 
         var capturedIntent: Intent? = null
         val capturingContext = object : ContextWrapper(baseContext) {
@@ -39,7 +59,10 @@ class ReportExportHelperInstrumentedTest {
             sessionId = "export-sess-1",
             vehicleLabel = "Patrol-01",
             routeLabel = "Outer Ring Road",
-            startedAt = 1700000000000L
+            startedAt = 1700000000000L,
+            distanceM = 1500f,
+            validGpsFixCount = 0,
+            totalAnalyzedFrames = 90
         )
         val event = DetectionEventEntity(
             eventId = 7L,
@@ -54,36 +77,51 @@ class ReportExportHelperInstrumentedTest {
             bottom = 90f,
             latitude = 12.9716,
             longitude = 77.5946,
-            reviewStatus = "CONFIRMED"
+            reviewStatus = "CONFIRMED",
+            severity = "HIGH",
+            reviewedAt = 1700000005000L
         )
-        val csv = ReportExportHelper.generateCsv(listOf(session), listOf(event))
+        val actions = listOf(
+            ReviewActionEntity(1L, 7L, "CONFIRMED", reviewerLabel = "Supervisor-1", actionAt = 1700000005000L)
+        )
+        val csv = ReportExportHelper.generateCsv(listOf(session), listOf(event), actions)
 
         ReportExportHelper.shareCsvReport(capturingContext, csv)
+
+        assertFalse(staleFile.exists())
+        assertTrue(recentFile.exists())
 
         val chooserIntent = capturedIntent
         assertNotNull(chooserIntent)
         assertEquals(Intent.ACTION_CHOOSER, chooserIntent?.action)
         assertEquals("Share Inspection Report via", chooserIntent?.getCharSequenceExtra(Intent.EXTRA_TITLE))
+        assertTrue((chooserIntent?.flags ?: 0) and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
 
-        @Suppress("DEPRECATION")
-        val targetIntent = chooserIntent?.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+        val targetIntent = chooserIntent?.let {
+            IntentCompat.getParcelableExtra(it, Intent.EXTRA_INTENT, Intent::class.java)
+        }
         assertNotNull(targetIntent)
         assertEquals(Intent.ACTION_SEND, targetIntent?.action)
         assertEquals("text/csv", targetIntent?.type)
         assertEquals("RoadLens Road Inspection Report", targetIntent?.getStringExtra(Intent.EXTRA_SUBJECT))
         assertTrue((targetIntent?.flags ?: 0) and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
 
-        @Suppress("DEPRECATION")
-        val streamUri = targetIntent?.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        val streamUri = targetIntent?.let {
+            IntentCompat.getParcelableExtra(it, Intent.EXTRA_STREAM, Uri::class.java)
+        }
         assertNotNull(streamUri)
         assertEquals("${baseContext.packageName}.fileprovider", streamUri?.authority)
         assertTrue(streamUri?.path?.contains("exports/roadlens_inspection_report_") == true)
+        assertEquals(streamUri, targetIntent?.clipData?.getItemAt(0)?.uri)
 
-        val exportedFiles = exportDir.listFiles()?.filter { it.name.endsWith(".csv") }.orEmpty()
-        assertEquals(1, exportedFiles.size)
-        assertEquals(csv, exportedFiles.first().readText())
+        val exportedCsv = exportDir.listFiles()
+            ?.firstOrNull { it.name.startsWith("roadlens_inspection_report_") && it.name.endsWith(".csv") }
+        assertNotNull(exportedCsv)
+        assertArrayEquals(ExportFileHelper.toUtf8BomBytes(csv), exportedCsv!!.readBytes())
+        assertTrue(csv.contains(",CONFIRMED,HIGH,"))
+        assertTrue(csv.contains("Supervisor-1"))
 
-        exportedFiles.forEach { it.delete() }
+        exportDir.listFiles()?.forEach { it.delete() }
     }
 
     @Test
@@ -113,8 +151,9 @@ class ReportExportHelperInstrumentedTest {
             subject = ReportExportHelper.sessionShareSubject(session)
         )
 
-        @Suppress("DEPRECATION")
-        val targetIntent = capturedIntent?.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+        val targetIntent = capturedIntent?.let {
+            IntentCompat.getParcelableExtra(it, Intent.EXTRA_INTENT, Intent::class.java)
+        }
         assertEquals("RoadLens Session Report - Truck-09", targetIntent?.getStringExtra(Intent.EXTRA_SUBJECT))
 
         val exportedFiles = exportDir.listFiles()?.filter { it.name.endsWith(".csv") }.orEmpty()
@@ -122,5 +161,174 @@ class ReportExportHelperInstrumentedTest {
         assertTrue(exportedFiles.first().name.startsWith("roadlens_session_sess_42_"))
 
         exportedFiles.forEach { it.delete() }
+    }
+
+    @Test
+    fun testSharePdfReport_writesMultiPageValidPdfAndBuildsChooserIntent() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val exportDir = File(baseContext.cacheDir, "exports")
+        exportDir.listFiles()?.forEach { it.delete() }
+
+        var capturedIntent: Intent? = null
+        val capturingContext = object : ContextWrapper(baseContext) {
+            override fun startActivity(intent: Intent?) {
+                capturedIntent = intent
+            }
+        }
+
+        val session = ScanSessionEntity(
+            sessionId = "pdf-sess-1",
+            vehicleLabel = "Patrol-PDF",
+            routeLabel = "Expressway",
+            startedAt = 1700000000000L,
+            endedAt = 1700003600000L,
+            status = "COMPLETED",
+            distanceM = 4500f,
+            validGpsFixCount = 40,
+            totalAnalyzedFrames = 900
+        )
+        val events = (1..25).map { idx ->
+            DetectionEventEntity(
+                eventId = idx.toLong(),
+                sessionId = "pdf-sess-1",
+                capturedAt = 1700000000000L + idx * 1000L,
+                classId = if (idx % 2 == 0) 3 else 0,
+                className = if (idx % 2 == 0) "Pothole (D40)" else "Longitudinal Crack (D00)",
+                confidence = 0.85f,
+                left = 10f,
+                top = 10f,
+                right = 50f,
+                bottom = 50f,
+                latitude = 12.9716,
+                longitude = 77.5946,
+                gpsAccuracyM = 3.2f,
+                reviewStatus = "CONFIRMED",
+                severity = "HIGH",
+                reviewedAt = 1700000100000L,
+                notes = "Verified distress #$idx",
+                evidencePath = "/cache/ev_$idx.jpg"
+            )
+        }
+        val actions = listOf(
+            ReviewActionEntity(1L, 1L, "CONFIRMED", reviewerLabel = "QA-Lead", actionAt = 1700000100000L)
+        )
+        val pdfData = ReportPdfFormatter.buildDocument(listOf(session), events, actions, targetSession = session)
+
+        val stream = ByteArrayOutputStream()
+        ReportPdfExporter.writePdfReport(pdfData, stream)
+        val bytes = stream.toByteArray()
+        assertTrue(bytes.size > 500)
+        assertEquals("%PDF-", String(bytes, 0, 5))
+
+        ReportExportHelper.sharePdfReport(
+            context = capturingContext,
+            pdfData = pdfData,
+            fileNamePrefix = ReportExportHelper.sessionFilePrefix(session),
+            subject = "${ReportExportHelper.sessionShareSubject(session)} (PDF)"
+        )
+
+        val chooserIntent = capturedIntent
+        assertNotNull(chooserIntent)
+        assertEquals(Intent.ACTION_CHOOSER, chooserIntent?.action)
+        val targetIntent = chooserIntent?.let {
+            IntentCompat.getParcelableExtra(it, Intent.EXTRA_INTENT, Intent::class.java)
+        }
+        assertEquals("application/pdf", targetIntent?.type)
+        assertEquals("RoadLens Session Report - Patrol-PDF (PDF)", targetIntent?.getStringExtra(Intent.EXTRA_SUBJECT))
+        assertTrue((targetIntent?.flags ?: 0) and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        assertNotNull(targetIntent?.clipData)
+
+        val exportedPdfs = exportDir.listFiles()?.filter { it.name.endsWith(".pdf") }.orEmpty()
+        assertEquals(1, exportedPdfs.size)
+        ParcelFileDescriptor.open(exportedPdfs.first(), ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+            PdfRenderer(pfd).use { renderer ->
+                assertTrue("Expected multi-page PDF for 25 defects", renderer.pageCount >= 2)
+            }
+        }
+
+        exportedPdfs.forEach { it.delete() }
+    }
+
+    @Test
+    fun testWritePdfReport_handlesEmptyFleetSessionsAndEmptyDefectScopesCleanly() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val s1 = ScanSessionEntity(
+            sessionId = "fleet-1", vehicleLabel = "Truck-A", routeLabel = "North Corridor",
+            startedAt = 1700000000000L, endedAt = 1700003600000L, status = "COMPLETED",
+            operatorLabel = "Inspector-1", startLocation = "Yard", stopLocation = "Mile 12",
+            distanceM = 3000f, validGpsFixCount = 0, totalAnalyzedFrames = 150
+        )
+        val s2 = ScanSessionEntity(
+            sessionId = "fleet-2", vehicleLabel = "Van-B", routeLabel = "South Loop",
+            startedAt = 1700010000000L, status = "ACTIVE"
+        )
+        val defect = DetectionEventEntity(
+            eventId = 10L, sessionId = "fleet-1", capturedAt = 1700000500000L,
+            classId = 0, className = "Longitudinal Crack", finalClassId = 3, reviewerClass = "Pothole",
+            confidence = 0.92f, left = 10f, top = 10f, right = 60f, bottom = 60f,
+            gpsAccuracyM = 6.4f, reviewStatus = "CONFIRMED", severity = "CRITICAL", reviewedAt = 1700000900000L,
+            notes = "Long detailed supervisor inspection note verifying graceful line wrapping inside the defect table and audit trail."
+        )
+        val actions = (1..8).map { i ->
+            ReviewActionEntity(
+                actionId = i.toLong(), eventId = 10L,
+                action = if (i % 2 == 0) "NOTE_UPDATED" else "SEVERITY_UPDATED",
+                newSeverity = if (i % 2 == 0) null else "CRITICAL",
+                note = if (i % 2 == 0) "Audit verification step #$i recorded during supervisor review." else null,
+                reviewerLabel = "Supervisor-$i", actionAt = 1700000900000L + i * 1000L
+            )
+        }
+
+        val fleetPdf = ReportPdfFormatter.buildDocument(listOf(s1, s2), listOf(defect), actions, targetSession = null)
+        val fleetOut = ByteArrayOutputStream()
+        ReportPdfExporter.writePdfReport(fleetPdf, fleetOut)
+        assertEquals("%PDF-", String(fleetOut.toByteArray(), 0, 5))
+
+        val emptyFleetPdf = ReportPdfFormatter.buildDocument(emptyList(), emptyList(), emptyList(), targetSession = null)
+        val emptyFile = ReportPdfExporter.exportPdfFile(baseContext, emptyFleetPdf, "empty_fleet_test")
+        try {
+            ParcelFileDescriptor.open(emptyFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    assertEquals(1, renderer.pageCount)
+                }
+            }
+        } finally {
+            emptyFile.delete()
+        }
+    }
+
+    @Test
+    fun testRoomTransactionExportSnapshots_returnConsistentFleetAndSessionSnapshots() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, RoadLensDatabase::class.java).build()
+        try {
+            val repo = RoadInspectionRepository(db)
+            val s1 = ScanSessionEntity("tx-1", "Rig-1", "Route X", 1000L, 4000L, "COMPLETED", distanceM = 800f, validGpsFixCount = 0, totalAnalyzedFrames = 50)
+            val s2 = ScanSessionEntity("tx-2", "Rig-2", "Route Y", 2000L, status = "ACTIVE")
+            db.scanSessionDao().insertSession(s1)
+            db.scanSessionDao().insertSession(s2)
+            db.detectionEventDao().insertEvents(
+                listOf(
+                    DetectionEventEntity(11L, "tx-1", 1500L, 3, "Pothole", 0.9f, 1f, 2f, 3f, 4f, reviewStatus = "CONFIRMED"),
+                    DetectionEventEntity(12L, "tx-2", 2500L, 0, "Crack", 0.8f, 1f, 2f, 3f, 4f)
+                )
+            )
+            db.reviewActionDao().insertAction(ReviewActionEntity(1L, 11L, "CONFIRMED", reviewerLabel = "Auditor", actionAt = 1600L))
+
+            val fleet = repo.getFleetExportSnapshot()
+            assertEquals(2, fleet.sessions.size)
+            assertEquals(2, fleet.events.size)
+            assertEquals(1, fleet.reviewActions.size)
+
+            val single = repo.getSessionExportSnapshot("tx-1")
+            assertNotNull(single)
+            assertEquals(listOf("tx-1"), single!!.sessions.map { it.sessionId })
+            assertEquals(listOf(11L), single.events.map { it.eventId })
+            assertEquals(1, single.reviewActions.size)
+
+            assertNull(repo.getSessionExportSnapshot("does-not-exist"))
+        } finally {
+            db.close()
+        }
     }
 }

@@ -7,8 +7,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.createBitmap
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.roadlens.app.ai.RoadDefectDetector
@@ -89,19 +93,19 @@ class CanvasAndCameraComposeTest {
         assertNull(processCameraFrameBitmap(null, 0, recordingDetector))
         assertEquals(0, detectorCalls)
 
-        val unrotated = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)
+        val unrotated = createBitmap(80, 40)
         val unrotatedResult = processCameraFrameBitmap(unrotated, 0, recordingDetector)
         assertEquals(sampleDetections, unrotatedResult)
         assertEquals(80 to 40, capturedSize)
         assertTrue(unrotated.isRecycled)
 
-        val rotated90 = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)
+        val rotated90 = createBitmap(80, 40)
         val rotatedResult = processCameraFrameBitmap(rotated90, 90, recordingDetector)
         assertEquals(sampleDetections, rotatedResult)
         assertEquals(40 to 80, capturedSize)
         assertTrue(rotated90.isRecycled)
 
-        val rotated180 = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)
+        val rotated180 = createBitmap(80, 40)
         val rotated180Result = processCameraFrameBitmap(rotated180, 180, recordingDetector)
         assertNotNull(rotated180Result)
         assertEquals(80 to 40, capturedSize)
@@ -113,7 +117,7 @@ class CanvasAndCameraComposeTest {
             override fun detectOnly(bitmap: Bitmap): List<RoadDetection> = throw IllegalStateException("inference error")
             override fun close() {}
         }
-        val errorBitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        val errorBitmap = createBitmap(64, 64)
         val errorResult = processCameraFrameBitmap(errorBitmap, 0, failingDetector)
         assertNull(errorResult)
         assertTrue(errorBitmap.isRecycled)
@@ -202,7 +206,7 @@ class CanvasAndCameraComposeTest {
         }
 
         // 1. With detections & captureSnapshot=true: snapshot is non-null, upright (40x80 for 90 deg), not recycled, and raw is recycled
-        val raw90 = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)
+        val raw90 = createBitmap(80, 40)
         val analysisWithHit = analyzeCameraFrameWithSnapshot(raw90, 90, detWithHits, captureSnapshot = true)
         assertNotNull(analysisWithHit)
         assertTrue(raw90.isRecycled)
@@ -216,7 +220,7 @@ class CanvasAndCameraComposeTest {
         snap.recycle()
 
         // 2. With empty detections: snapshotBitmap must remain null (do not save every frame)
-        val rawEmpty = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888)
+        val rawEmpty = createBitmap(64, 48)
         val analysisEmpty = analyzeCameraFrameWithSnapshot(rawEmpty, 270, fakeDetector, captureSnapshot = true)
         assertNotNull(analysisEmpty)
         assertTrue(rawEmpty.isRecycled)
@@ -252,5 +256,142 @@ class CanvasAndCameraComposeTest {
         }
         ComposeSemanticsTestHelper.waitForIdle()
         assertTrue(drew)
+    }
+
+    @Test
+    fun testCaptureAndAnalyzeCameraFrame_capturesGpsBeforeInferenceAndPreservesDimensionsAndEvidence() {
+        var currentLocation: android.location.Location? = android.location.Location("gps").apply {
+            latitude = 12.9716
+            longitude = 77.5946
+            accuracy = 6f
+            time = 9_500L
+        }
+        val frameEntryTime = 10_000L
+        val sampleDetections = listOf(RoadDetection(3, "Pothole", 0.92f, 10f, 10f, 30f, 30f, 40, 80))
+        val mutatingDetector = object : RoadDefectDetector {
+            override fun isModelLoaded(): Boolean = true
+            override fun detect(bitmap: Bitmap): DetectionResult = DetectionResult(bitmap, sampleDetections)
+            override fun detectOnly(bitmap: Bitmap): List<RoadDetection> {
+                // Mutate and replace LocationTracker value mid-inference
+                currentLocation?.latitude = 99.0
+                currentLocation = android.location.Location("gps").apply {
+                    latitude = 13.0500
+                    longitude = 77.7200
+                    accuracy = 4f
+                    time = 12_000L
+                }
+                return sampleDetections
+            }
+            override fun close() {}
+        }
+
+        val raw90 = createBitmap(80, 40)
+        val analysis = captureAndAnalyzeCameraFrame(
+            rawBitmapProvider = { raw90 },
+            rotationDegrees = 90,
+            detector = mutatingDetector,
+            captureSnapshot = true
+        ) {
+            com.roadlens.app.domain.util.GpsQualityHelper.captureFrameSnapshot(currentLocation, frameEntryTime)
+        }
+
+        assertNotNull(analysis)
+        assertTrue(raw90.isRecycled)
+        assertEquals(40, analysis!!.imageWidth)
+        assertEquals(80, analysis.imageHeight)
+        assertNotNull(analysis.snapshotBitmap)
+        assertEquals(40, analysis.snapshotBitmap!!.width)
+        assertEquals(80, analysis.snapshotBitmap!!.height)
+        analysis.snapshotBitmap!!.recycle()
+
+        val snap = analysis.gpsSnapshot
+        assertNotNull(snap)
+        assertEquals("GPS", snap!!.locationSource)
+        assertEquals(12.9716, snap.latitude!!, 0.00001)
+        assertEquals(77.5946, snap.longitude!!, 0.00001)
+        assertEquals(9_500L, snap.gpsTimestampMs)
+        assertEquals(frameEntryTime, snap.frameEntryTimestampMs)
+    }
+
+    @Test
+    fun testCameraXLiveScannerView_disposalBeforeFutureCompletes_ignoresLateCompletion() {
+        val pendingListeners = mutableListOf<Pair<Runnable, java.util.concurrent.Executor>>()
+        var futureError: Throwable? = null
+        val pendingFuture = object : com.google.common.util.concurrent.ListenableFuture<androidx.camera.lifecycle.ProcessCameraProvider> {
+            override fun addListener(listener: Runnable, executor: java.util.concurrent.Executor) {
+                pendingListeners += listener to executor
+            }
+            override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
+            override fun isCancelled(): Boolean = false
+            override fun isDone(): Boolean = futureError != null
+            override fun get(): androidx.camera.lifecycle.ProcessCameraProvider {
+                throw java.util.concurrent.ExecutionException(futureError ?: IllegalStateException("pending"))
+            }
+            override fun get(timeout: Long, unit: java.util.concurrent.TimeUnit): androidx.camera.lifecycle.ProcessCameraProvider = get()
+        }
+
+        val showScanner = mutableStateOf(true)
+        var capturedError: Throwable? = null
+
+        activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                val visible by showScanner
+                RoadLensTheme {
+                    if (visible) {
+                        CameraXLiveScannerView(
+                            detector = fakeDetector,
+                            isScanningActive = true,
+                            onCameraError = { capturedError = it },
+                            cameraProviderFutureProvider = { pendingFuture }
+                        )
+                    } else {
+                        androidx.compose.material3.Text("Scanner Disposed")
+                    }
+                }
+            }
+        }
+        ComposeSemanticsTestHelper.waitForIdle()
+        assertEquals(1, pendingListeners.size)
+
+        // Dispose CameraXLiveScannerView before cameraProviderFuture completes
+        activityRule.scenario.onActivity {
+            showScanner.value = false
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Scanner Disposed"))
+
+        // Complete the future after disposal -> listener must ignore it without invoking onCameraError
+        futureError = IllegalStateException("late provider completion")
+        activityRule.scenario.onActivity {
+            val (listener, executor) = pendingListeners.single()
+            executor.execute(listener)
+        }
+        ComposeSemanticsTestHelper.waitForIdle()
+        assertNull(capturedError)
+    }
+
+    @Test
+    fun testCameraXLiveScannerView_realCameraProviderAttachAndDispose_doesNotCrash() {
+        val showScanner = mutableStateOf(true)
+        activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                val visible by showScanner
+                RoadLensTheme {
+                    if (visible) {
+                        CameraXLiveScannerView(
+                            detector = fakeDetector,
+                            isScanningActive = true
+                        )
+                    } else {
+                        androidx.compose.material3.Text("Real Scanner Disposed")
+                    }
+                }
+            }
+        }
+        ComposeSemanticsTestHelper.waitForIdle()
+        Thread.sleep(300L)
+        activityRule.scenario.onActivity {
+            showScanner.value = false
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Real Scanner Disposed"))
     }
 }

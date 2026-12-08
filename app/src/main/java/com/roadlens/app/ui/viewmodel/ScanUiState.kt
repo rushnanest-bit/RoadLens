@@ -20,7 +20,12 @@ data class SessionSummaryData(
     val totalDetections: Int,
     val potholes: Int,
     val cracks: Int,
-    val completedAt: Long = System.currentTimeMillis()
+    val completedAt: Long = System.currentTimeMillis(),
+    val distanceM: Float = 0f,
+    val validGpsFixCount: Int = 0,
+    val totalAnalyzedFrames: Int = 0,
+    val routeLabel: String? = null,
+    val operatorLabel: String? = null
 )
 
 /**
@@ -33,6 +38,11 @@ data class CameraScanUiState(
     val activeSessionId: String? = null,
     val startLocation: String? = null,
     val stopLocation: String? = null,
+    val routeLabel: String? = null,
+    val operatorLabel: String? = null,
+    val distanceM: Float = 0f,
+    val validGpsFixCount: Int = 0,
+    val totalAnalyzedFrames: Int = 0,
     val liveDetections: List<RoadDetection> = emptyList(),
     val totalDetectionsInSession: Int = 0,
     val potholesInSession: Int = 0,

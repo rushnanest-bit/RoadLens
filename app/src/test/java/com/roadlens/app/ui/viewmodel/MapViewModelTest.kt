@@ -76,6 +76,10 @@ class MapViewModelTest {
             }
         }
         override suspend fun deleteEventById(eventId: Long) = Unit
+        override suspend fun getAllEventsOnce(): List<DetectionEventEntity> = eventsFlow.value
+        override suspend fun getEventsForClusterOnce(clusterId: Long): List<DetectionEventEntity> = eventsFlow.value.filter { it.clusterId == clusterId }
+        override suspend fun updateClusterAssignment(eventId: Long, clusterId: Long?, observationCount: Int) = Unit
+        override suspend fun reassignClusterEvents(oldClusterId: Long, newClusterId: Long?, observationCount: Int) = Unit
     }
 
     private class FakeSessionDao : ScanSessionDao {
@@ -84,9 +88,10 @@ class MapViewModelTest {
         override fun getAllSessions(): Flow<List<ScanSessionEntity>> = flowOf(emptyList())
         override suspend fun getSessionById(sessionId: String): ScanSessionEntity? = null
         override fun getTotalSessionsCount(): Flow<Int> = flowOf(0)
-        override suspend fun finishSession(sessionId: String, status: String, endedAt: Long) = Unit
-        override suspend fun finishSessionWithLocation(sessionId: String, status: String, endedAt: Long, stopLocation: String?) = Unit
-        override suspend fun updateSessionStatus(sessionId: String, status: String) = Unit
+        override suspend fun finishSession(sessionId: String, status: String, endedAt: Long) = 1
+        override suspend fun finishSessionWithLocation(sessionId: String, status: String, endedAt: Long, stopLocation: String?) = 1
+        override suspend fun updateSessionStatus(sessionId: String, status: String) = 1
+        override suspend fun updateSessionTelemetry(sessionId: String, distanceM: Float, validGpsFixCount: Int, totalAnalyzedFrames: Int) = 1
         override suspend fun deleteSessionById(sessionId: String) = Unit
     }
 
