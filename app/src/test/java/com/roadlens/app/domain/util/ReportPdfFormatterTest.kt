@@ -10,7 +10,7 @@ import org.junit.Test
 
 /**
  * Unit tests for [ReportPdfFormatter] summary aggregation, session scoping,
- * classification resolution, and review audit formatting.
+ * telemetry completeness, classification resolution, and review audit formatting.
  */
 class ReportPdfFormatterTest {
 
@@ -22,7 +22,10 @@ class ReportPdfFormatterTest {
         endedAt = 1700003600000L,
         status = "COMPLETED",
         startLocation = "Depot A",
-        stopLocation = "Sector 9"
+        stopLocation = "Sector 9",
+        distanceM = 2000f,
+        validGpsFixCount = 0,
+        totalAnalyzedFrames = 500
     )
 
     private val session2 = ScanSessionEntity(
@@ -30,7 +33,10 @@ class ReportPdfFormatterTest {
         vehicleLabel = "VAN-02",
         routeLabel = "NH-44",
         startedAt = 1700010000000L,
-        status = "ACTIVE"
+        status = "ACTIVE",
+        distanceM = 500f,
+        validGpsFixCount = 12,
+        totalAnalyzedFrames = 120
     )
 
     private val potholeConfirmed = DetectionEventEntity(
@@ -48,12 +54,14 @@ class ReportPdfFormatterTest {
         bottom = 90f,
         latitude = 12.97160,
         longitude = 77.59460,
+        gpsAccuracyM = 4.5f,
         locationSource = "GPS",
         reviewStatus = "CONFIRMED",
         severity = "CRITICAL",
         reviewedAt = 1700000200000L,
         notes = "Deep crater near junction",
-        evidencePath = "/ev/ann1.jpg"
+        evidencePath = "/ev/ann1.jpg",
+        originalEvidencePath = "/ev/orig1.jpg"
     )
 
     private val crackPending = DetectionEventEntity(
@@ -84,41 +92,18 @@ class ReportPdfFormatterTest {
         bottom = 20f,
         reviewStatus = "DISMISSED",
         severity = "LOW",
-        reviewedAt = 1700010200000L
+        reviewedAt = 1700010200000L,
+        originalEvidencePath = "/ev/orig3.jpg"
     )
 
     private val actions = listOf(
-        ReviewActionEntity(
-            actionId = 1L,
-            eventId = 1L,
-            action = "RELABELLED",
-            previousClassId = 0,
-            previousClassName = "Longitudinal Crack (D00)",
-            newClassId = 3,
-            newClassName = "Pothole (D40)",
-            reviewerLabel = "Inspector-A",
-            actionAt = 1700000150000L
-        ),
-        ReviewActionEntity(
-            actionId = 2L,
-            eventId = 1L,
-            action = "SEVERITY_UPDATED",
-            previousSeverity = null,
-            newSeverity = "CRITICAL",
-            reviewerLabel = "Supervisor-B",
-            actionAt = 1700000200000L
-        ),
-        ReviewActionEntity(
-            actionId = 3L,
-            eventId = 3L,
-            action = "DISMISSED",
-            reviewerLabel = "Inspector-C",
-            actionAt = 1700010200000L
-        )
+        ReviewActionEntity(1L, 1L, "RELABELLED", 0, "Longitudinal Crack (D00)", 3, "Pothole (D40)", reviewerLabel = "Inspector-A", actionAt = 1700000150000L),
+        ReviewActionEntity(2L, 1L, "SEVERITY_UPDATED", previousSeverity = null, newSeverity = "CRITICAL", reviewerLabel = "Supervisor-B", actionAt = 1700000200000L),
+        ReviewActionEntity(3L, 3L, "DISMISSED", reviewerLabel = "Inspector-C", actionAt = 1700010200000L)
     )
 
     @Test
-    fun buildDocument_forAllSessions_computesFleetSummarySeverityAndAuditCounts() {
+    fun buildDocument_forAllSessions_computesFleetSummaryTelemetrySeverityAndAuditCounts() {
         val doc = ReportPdfFormatter.buildDocument(
             sessions = listOf(session1, session2),
             events = listOf(potholeConfirmed, crackPending, dismissedEvent),
@@ -144,11 +129,19 @@ class ReportPdfFormatterTest {
         assertEquals(1, doc.summary.lowCount)
         assertEquals(1, doc.summary.unassignedSeverityCount)
         assertEquals(3, doc.summary.totalAuditActions)
+        assertEquals("2.50 km", doc.summary.formattedTotalDistance)
+        assertEquals(620, doc.summary.totalAnalyzedFrames)
+        assertEquals(12, doc.summary.totalValidGpsFixes)
+        assertEquals("0.8 / km", doc.summary.overallFindingsPerKmText)
 
         val row1 = doc.defects.first { it.eventId == 1L }
         assertTrue(row1.isRelabelled)
         assertEquals("Pothole (D40)", row1.effectiveClassification)
         assertEquals("Longitudinal Crack (D00)", row1.originalAiClassification)
+        assertEquals("Pothole (D40)", row1.reviewerClass)
+        assertEquals("4.5 m", row1.gpsAccuracyText)
+        assertEquals("Annotated + Original", row1.evidenceAvailability)
+        assertEquals("ann1.jpg", row1.evidenceReference)
         assertEquals("Critical", row1.severityText)
         assertEquals(2, row1.auditActionCount)
         assertEquals("Supervisor-B", row1.lastReviewer)
@@ -159,6 +152,18 @@ class ReportPdfFormatterTest {
         assertEquals("Unassigned", row2.severityText)
         assertEquals("Not reviewed", row2.reviewedAtText)
         assertEquals("N/A", row2.gpsText)
+        assertEquals("N/A", row2.gpsAccuracyText)
+        assertEquals("Not captured", row2.evidenceAvailability)
+
+        val row3 = doc.defects.first { it.eventId == 3L }
+        assertEquals("Original only", row3.evidenceAvailability)
+        assertEquals("orig3.jpg", row3.evidenceReference)
+
+        val s2Row = doc.sessions.first { it.sessionId == "s-2" }
+        assertEquals("In progress", s2Row.endedAtText)
+        assertEquals("In progress", s2Row.durationText)
+        assertEquals(1, s2Row.dismissedDefectCount)
+        assertEquals(1, s2Row.snapshotCount)
 
         assertEquals(3, doc.auditEntries.size)
         assertEquals("RELABELLED", doc.auditEntries[0].actionType)
@@ -168,8 +173,8 @@ class ReportPdfFormatterTest {
     }
 
     @Test
-    fun buildDocument_forSingleSession_scopesSessionsEventsAndAuditActions() {
-        val sessionWithOperator = session1.copy(operatorLabel = "Operator-9", sourceMode = "CAMERA")
+    fun buildDocument_forSingleSession_scopesSessionsEventsAndTelemetryIncludingZeroGpsFixes() {
+        val sessionWithOperator = session1.copy(operatorLabel = "Operator-9", sourceMode = "CAMERA", stopLocation = null)
         val doc = ReportPdfFormatter.buildDocument(
             sessions = listOf(sessionWithOperator, session2),
             events = listOf(potholeConfirmed, crackPending, dismissedEvent),
@@ -183,9 +188,16 @@ class ReportPdfFormatterTest {
         assertTrue(doc.subtitle.contains("PATROL-01"))
         assertEquals("Operator-9", doc.operatorSummary)
         assertTrue(doc.telemetrySummary.contains("Mode: CAMERA"))
+        assertTrue(doc.telemetrySummary.contains("GPS Fixes: 0"))
         assertEquals(1, doc.sessions.size)
-        assertEquals("Operator-9", doc.sessions.first().operatorLabel)
-        assertEquals("Depot A -> Sector 9", doc.sessions.first().routePath)
+        val sr = doc.sessions.first()
+        assertEquals("Operator-9", sr.operatorLabel)
+        assertEquals("Depot A -> Not provided", sr.routePath)
+        assertEquals("1h 00m 00s", sr.durationText)
+        assertEquals("2.00 km", sr.formattedDistance)
+        assertEquals(500, sr.totalAnalyzedFrames)
+        assertEquals(0, sr.validGpsFixCount)
+        assertEquals("1.0 / km", sr.findingsPerKmText)
         assertEquals(2, doc.defects.size)
         assertEquals(2, doc.summary.totalAuditActions)
         assertEquals(2, doc.auditEntries.size)

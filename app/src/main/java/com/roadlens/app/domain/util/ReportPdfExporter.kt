@@ -1,17 +1,15 @@
 package com.roadlens.app.domain.util
 
 import android.content.Context
-import android.content.Intent
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
 import java.io.File
-import java.io.FileOutputStream
 import java.io.OutputStream
 
 /**
  * Generates multi-page A4 PDF inspection reports via Android [PdfDocument]
  * and shares them securely through [FileProvider].
- * Strictly under 200 lines per project engineering rules.
+ * Strictly under 150 lines per project engineering rules.
  */
 object ReportPdfExporter {
 
@@ -43,11 +41,10 @@ object ReportPdfExporter {
         data: PdfReportDocumentData,
         fileNamePrefix: String = "roadlens_inspection_report"
     ): File {
-        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val safePrefix = fileNamePrefix.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "roadlens_inspection_report" }
-        val file = File(exportDir, "${safePrefix}_${System.currentTimeMillis()}.pdf")
-        FileOutputStream(file).use { writePdfReport(data, it) }
-        return file
+        val file = ExportFileHelper.createExportFile(context, fileNamePrefix, "pdf")
+        return ExportFileHelper.writeBinarySafely(file) { out ->
+            writePdfReport(data, out)
+        }
     }
 
     fun sharePdfReport(
@@ -57,13 +54,12 @@ object ReportPdfExporter {
         subject: String = "RoadLens Road Inspection Report (PDF)"
     ) {
         val file = exportPdfFile(context, data, fileNamePrefix)
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/pdf"
-            putExtra(Intent.EXTRA_SUBJECT, subject)
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(intent, "Share Inspection PDF via"))
+        ExportFileHelper.shareExportFile(
+            context = context,
+            file = file,
+            mimeType = "application/pdf",
+            subject = subject,
+            chooserTitle = "Share Inspection PDF via"
+        )
     }
 }

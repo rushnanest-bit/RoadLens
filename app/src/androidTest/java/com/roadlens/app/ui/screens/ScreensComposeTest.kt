@@ -284,6 +284,7 @@ class ScreensComposeTest {
                 assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export as CSV"))
             }
             assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Export as CSV"))
+            assertTrue(ComposeSemanticsTestHelper.waitUntil { capturedCsv != null })
             assertTrue(capturedCsv?.contains("rep-1") == true)
             assertTrue(capturedCsv?.contains("rep-2") == true)
             assertTrue(capturedCsv?.contains(",CONFIRMED,CRITICAL,") == true)
@@ -298,6 +299,7 @@ class ScreensComposeTest {
                 assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export as PDF"))
             }
             assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Export as PDF"))
+            assertTrue(ComposeSemanticsTestHelper.waitUntil { capturedPdfData != null })
             assertTrue(capturedPdfData?.isSingleSession == false)
             assertTrue(capturedPdfData?.summary?.criticalCount == 1)
             assertTrue(capturedPdfData?.summary?.totalAuditActions == 1)
@@ -319,6 +321,7 @@ class ScreensComposeTest {
                 assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export as CSV"))
             }
             assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Export as CSV"))
+            assertTrue(ComposeSemanticsTestHelper.waitUntil { capturedCsv != null })
             assertTrue(capturedCsv?.contains("rep-1") == true)
             assertTrue(capturedCsv?.contains("Pothole") == true)
             assertTrue(capturedCsv?.contains("CRITICAL") == true)
@@ -335,6 +338,7 @@ class ScreensComposeTest {
                 assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export as PDF"))
             }
             assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Export as PDF"))
+            assertTrue(ComposeSemanticsTestHelper.waitUntil { capturedPdfData != null })
             assertTrue(capturedPdfData?.isSingleSession == true)
             assertTrue(capturedPdfData?.defects?.size == 1)
             assertTrue(capturedPdfPrefix == "roadlens_session_rep-1")

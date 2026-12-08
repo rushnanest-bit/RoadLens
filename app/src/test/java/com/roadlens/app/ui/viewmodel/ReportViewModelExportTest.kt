@@ -101,12 +101,8 @@ class ReportViewModelExportTest {
         reviewStatus = "DISMISSED", severity = "LOW", reviewedAt = 2500L
     )
 
-    private val actionA1 = ReviewActionEntity(
-        actionId = 10L, eventId = 1L, action = "CONFIRMED", reviewerLabel = "Lead-1", actionAt = 1500L
-    )
-    private val actionB1 = ReviewActionEntity(
-        actionId = 11L, eventId = 3L, action = "DISMISSED", reviewerLabel = "Lead-2", actionAt = 2500L
-    )
+    private val actionA1 = ReviewActionEntity(10L, 1L, "CONFIRMED", reviewerLabel = "Lead-1", actionAt = 1500L)
+    private val actionB1 = ReviewActionEntity(11L, 3L, "DISMISSED", reviewerLabel = "Lead-2", actionAt = 2500L)
 
     @Before
     fun setUp() {
@@ -125,13 +121,13 @@ class ReportViewModelExportTest {
             injectedEventDao = FakeEventDao(listOf(eventA1, eventA2, eventB1)),
             injectedReviewActionDao = FakeReviewActionDao(listOf(actionA1, actionB1))
         )
-        val vm = ReportViewModel(repo)
+        val vm = ReportViewModel(repo, testDispatcher)
         testDispatcher.scheduler.advanceUntilIdle()
 
         val csv = vm.generateAllSessionsCsv()
         assertNotNull(csv)
         val lines = csv!!.trim().split("\n")
-        assertEquals(4, lines.size)
+        assertEquals(10, lines.size)
         assertTrue(csv.contains("CONFIRMED,HIGH,"))
         assertTrue(csv.contains(",1,CONFIRMED,Lead-1,"))
         assertTrue(csv.contains("DISMISSED,LOW,"))
@@ -144,7 +140,7 @@ class ReportViewModelExportTest {
             injectedSessionDao = FakeSessionDao(emptyList()),
             injectedEventDao = FakeEventDao(emptyList())
         )
-        val vm = ReportViewModel(repo)
+        val vm = ReportViewModel(repo, testDispatcher)
         testDispatcher.scheduler.advanceUntilIdle()
 
         assertNull(vm.generateAllSessionsCsv())
@@ -158,11 +154,11 @@ class ReportViewModelExportTest {
             injectedEventDao = FakeEventDao(listOf(eventA1, eventA2, eventB1)),
             injectedReviewActionDao = FakeReviewActionDao(listOf(actionA1, actionB1))
         )
-        val vm = ReportViewModel(repo)
+        val vm = ReportViewModel(repo, testDispatcher)
         testDispatcher.scheduler.advanceUntilIdle()
 
         val csv = vm.generateSessionCsv(sessionA)
-        assertEquals(3, csv.trim().split("\n").size)
+        assertEquals(8, csv.trim().split("\n").size)
         assertTrue(csv.contains("CONFIRMED,HIGH,"))
         assertTrue(csv.contains("Lead-1"))
         assertFalse(csv.contains("sess-b"))
@@ -183,16 +179,18 @@ class ReportViewModelExportTest {
     }
 
     @Test
-    fun generateSessionCsv_forSessionWithNoEvents_returnsHeaderOnly() = runTest {
+    fun generateSessionCsv_forSessionWithNoEvents_returnsSessionSummaryAndEventHeader() = runTest {
         val repo = RoadInspectionRepository(
             injectedSessionDao = FakeSessionDao(listOf(sessionA, sessionEmpty)),
             injectedEventDao = FakeEventDao(listOf(eventA1))
         )
-        val vm = ReportViewModel(repo)
+        val vm = ReportViewModel(repo, testDispatcher)
         testDispatcher.scheduler.advanceUntilIdle()
 
         val csv = vm.generateSessionCsv(sessionEmpty)
-        assertTrue(csv.startsWith("Event ID,Session ID,Vehicle,Route,Timestamp,Hazard Type,Confidence,Latitude,Longitude,"))
-        assertEquals(1, csv.trim().split("\n").size)
+        val lines = csv.trim().split("\n")
+        assertEquals(6, lines.size)
+        assertTrue(lines[2].startsWith("sess-empty,"))
+        assertTrue(lines[5].startsWith("Event ID,Session ID,Vehicle,Route,Timestamp,Hazard Type,Confidence,Latitude,Longitude,"))
     }
 }

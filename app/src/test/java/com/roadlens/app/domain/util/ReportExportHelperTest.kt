@@ -11,9 +11,8 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Unit tests for ReportExportHelper CSV generation, severity, and review audit formatting.
+ * Unit tests for ReportExportHelper two-section CSV generation, severity, and review audit formatting.
  * Strictly under 220 lines per project engineering rules.
- * Covers positive, negative, and boundary condition scenarios.
  */
 class ReportExportHelperTest {
 
@@ -61,35 +60,24 @@ class ReportExportHelperTest {
             originalEvidencePath = "/ev/orig_1.jpg"
         )
         val actions = listOf(
-            ReviewActionEntity(
-                actionId = 2L,
-                eventId = 101L,
-                action = "SEVERITY_UPDATED",
-                previousSeverity = null,
-                newSeverity = "HIGH",
-                reviewerLabel = "Supervisor-B",
-                actionAt = 1700000500000L
-            ),
-            ReviewActionEntity(
-                actionId = 1L,
-                eventId = 101L,
-                action = "CONFIRMED",
-                reviewerLabel = "Supervisor-A",
-                actionAt = 1700000400000L
-            )
+            ReviewActionEntity(2L, 101L, "SEVERITY_UPDATED", previousSeverity = null, newSeverity = "HIGH", reviewerLabel = "Supervisor-B", actionAt = 1700000500000L),
+            ReviewActionEntity(1L, 101L, "CONFIRMED", reviewerLabel = "Supervisor-A", actionAt = 1700000400000L)
         )
 
         val csv = ReportExportHelper.generateCsv(listOf(sampleSession), listOf(enrichedEvent), actions)
         val lines = csv.trim().split("\n")
 
-        assertEquals(2, lines.size)
-        assertEquals(expectedHeader, lines[0].trim())
+        assertEquals(7, lines.size)
+        assertEquals("SECTION 1: SESSION SUMMARY", lines[0].trim())
+        assertTrue(lines[2].startsWith("sess-01,ACTIVE,PATROL-07,Not provided,Main Expressway,"))
+        assertEquals("SECTION 2: DETECTION EVENTS", lines[4].trim())
+        assertEquals(expectedHeader, lines[5].trim())
 
-        val row = lines[1].trim()
+        val row = lines[6].trim()
         assertTrue(row.startsWith("101,sess-01,\"PATROL-07\",Main Expressway,"))
         assertTrue(
             row.contains(
-                "\"Pothole (D40)\",0.89,12.9716,77.5946,4.5,GPS,CONFIRMED,HIGH,Pothole (D40),3,3,\"Pothole (D40)\",Deep edge break,\"$expectedReviewedAt\",2,SEVERITY_UPDATED,Supervisor-B,"
+                "\"Pothole (D40)\",0.89,12.97160,77.59460,4.5,GPS,CONFIRMED,HIGH,Pothole (D40),3,3,\"Pothole (D40)\",Deep edge break,\"$expectedReviewedAt\",2,SEVERITY_UPDATED,Supervisor-B,"
             )
         )
         assertTrue(row.contains("CONFIRMED: Defect confirmed. (Supervisor-A) | "))
@@ -100,38 +88,31 @@ class ReportExportHelperTest {
     @Test
     fun generateCsv_withRelabelledAndUnreviewedEvents_exportsOriginalAndFinalClassifications() {
         val relabelled = sampleEvent.copy(
-            eventId = 103,
-            classId = 0,
-            className = "Longitudinal Crack (D00)",
-            finalClassId = 3,
-            reviewerClass = "Pothole, \"Severe\"",
-            reviewStatus = "CONFIRMED",
-            severity = "CRITICAL"
+            eventId = 103, classId = 0, className = "Longitudinal Crack (D00)",
+            finalClassId = 3, reviewerClass = "Pothole, \"Severe\"", reviewStatus = "CONFIRMED", severity = "CRITICAL"
         )
         val unreviewed = sampleEvent.copy(
-            eventId = 104,
-            classId = 2,
-            className = "Alligator Crack (D20)",
-            finalClassId = null,
-            reviewerClass = null,
-            reviewStatus = "PENDING",
-            severity = null
+            eventId = 104, classId = 2, className = "Alligator Crack (D20)",
+            finalClassId = null, reviewerClass = null, reviewStatus = "PENDING", severity = null
         )
         val csv = ReportExportHelper.generateCsv(listOf(sampleSession), listOf(relabelled, unreviewed))
         val lines = csv.trim().split("\n")
 
-        assertEquals(3, lines.size)
-        assertTrue(lines[1].contains("\"Longitudinal Crack (D00)\",0.89,12.9716,77.5946,4.5,GPS,CONFIRMED,CRITICAL,\"Pothole, \"\"Severe\"\"\",0,3,\"Pothole, \"\"Severe\"\"\","))
-        assertTrue(lines[2].contains("\"Alligator Crack (D20)\",0.89,12.9716,77.5946,4.5,GPS,PENDING,,,2,2,\"Alligator Crack (D20)\",,,0,,,"))
+        assertEquals(8, lines.size)
+        assertTrue(lines[6].contains("\"Longitudinal Crack (D00)\",0.89,12.97160,77.59460,4.5,GPS,CONFIRMED,CRITICAL,\"Pothole, \"\"Severe\"\"\",0,3,\"Pothole, \"\"Severe\"\"\","))
+        assertTrue(lines[7].contains("\"Alligator Crack (D20)\",0.89,12.97160,77.59460,4.5,GPS,PENDING,,,2,2,\"Alligator Crack (D20)\",,,0,,,"))
     }
 
     @Test
-    fun generateCsv_withEmptyEvents_returnsOnlyHeader() {
+    fun generateCsv_withEmptyEvents_includesSessionSummaryAndEventHeader() {
         val csv = ReportExportHelper.generateCsv(listOf(sampleSession), emptyList())
         val lines = csv.trim().split("\n")
 
-        assertEquals(1, lines.size)
-        assertEquals(expectedHeader, lines[0].trim())
+        assertEquals(6, lines.size)
+        assertEquals("SECTION 1: SESSION SUMMARY", lines[0].trim())
+        assertTrue(lines[2].startsWith("sess-01,ACTIVE,PATROL-07,"))
+        assertEquals("SECTION 2: DETECTION EVENTS", lines[4].trim())
+        assertEquals(expectedHeader, lines[5].trim())
     }
 
     @Test
@@ -140,8 +121,8 @@ class ReportExportHelperTest {
         val csv = ReportExportHelper.generateCsv(listOf(sampleSession), listOf(eventWithUnknownSession))
         val lines = csv.trim().split("\n")
 
-        assertEquals(2, lines.size)
-        assertTrue(lines[1].contains("\"Unknown\",Unknown,"))
+        assertEquals(7, lines.size)
+        assertTrue(lines[6].contains("\"Unknown\",Unknown,"))
     }
 
     @Test
@@ -150,58 +131,46 @@ class ReportExportHelperTest {
         val csv = ReportExportHelper.generateCsv(listOf(sampleSession), listOf(eventWithNullGps))
         val lines = csv.trim().split("\n")
 
-        assertEquals(2, lines.size)
-        assertTrue(lines[1].contains(",N/A,N/A,N/A,UNLOCATED,"))
+        assertEquals(7, lines.size)
+        assertTrue(lines[6].contains(",N/A,N/A,N/A,UNLOCATED,"))
     }
 
     @Test
     fun generateCsv_multipleEvents_generatesMultipleRows() {
         val event2 = sampleEvent.copy(
-            eventId = 102,
-            classId = 0,
-            className = "Longitudinal Crack (D00)",
-            confidence = 0.65f,
-            latitude = 13.0827,
-            longitude = 80.2707,
-            reviewStatus = "PENDING"
+            eventId = 102, classId = 0, className = "Longitudinal Crack (D00)",
+            confidence = 0.65f, latitude = 13.0827, longitude = 80.2707, reviewStatus = "PENDING"
         )
 
         val csv = ReportExportHelper.generateCsv(listOf(sampleSession), listOf(sampleEvent, event2))
         val lines = csv.trim().split("\n")
 
-        assertEquals(3, lines.size)
-        assertTrue(lines[1].contains("101,sess-01"))
-        assertTrue(lines[2].contains("102,sess-01"))
-        assertTrue(lines[2].contains("0.65,13.0827,80.2707,4.5,GPS,PENDING"))
+        assertEquals(8, lines.size)
+        assertTrue(lines[6].contains("101,sess-01"))
+        assertTrue(lines[7].contains("102,sess-01"))
+        assertTrue(lines[7].contains("0.65,13.08270,80.27070,4.5,GPS,PENDING"))
     }
 
     @Test
-    fun generateCsv_withEmptySessionsAndEvents_returnsHeaderOnly() {
+    fun generateCsv_withEmptySessionsAndEvents_returnsBothSectionHeadersOnly() {
         val csv = ReportExportHelper.generateCsv(emptyList(), emptyList())
-        assertEquals("$expectedHeader\n", csv)
+        val lines = csv.trim().split("\n")
+
+        assertEquals(5, lines.size)
+        assertEquals("SECTION 1: SESSION SUMMARY", lines[0].trim())
+        assertEquals("SECTION 2: DETECTION EVENTS", lines[3].trim())
+        assertEquals(expectedHeader, lines[4].trim())
     }
 
     @Test
     fun generateCsv_escapesCommasQuotesAndNewlinesInNotesAndAuditTrailPerRfc4180() {
-        val specialSession = sampleSession.copy(
-            vehicleLabel = "Fleet, \"Unit 1\"",
-            routeLabel = "NH-44, North"
-        )
+        val specialSession = sampleSession.copy(vehicleLabel = "Fleet, \"Unit 1\"", routeLabel = "NH-44, North")
         val specialEvent = sampleEvent.copy(
-            className = "Crack, \"Severe\"",
-            notes = "Line1\nLine2, \"quoted\"",
-            latitude = null,
-            longitude = 77.5946
+            className = "Crack, \"Severe\"", notes = "Line1\nLine2, \"quoted\"",
+            latitude = null, longitude = 77.5946
         )
         val actions = listOf(
-            ReviewActionEntity(
-                actionId = 10L,
-                eventId = 101L,
-                action = "NOTE_UPDATED",
-                note = "Check, \"curb\" drain",
-                reviewerLabel = "Ops, Lead",
-                actionAt = 1700000100000L
-            )
+            ReviewActionEntity(10L, 101L, "NOTE_UPDATED", note = "Check, \"curb\" drain", reviewerLabel = "Ops, Lead", actionAt = 1700000100000L)
         )
 
         val csv = ReportExportHelper.generateCsv(listOf(specialSession), listOf(specialEvent), actions)
@@ -211,33 +180,37 @@ class ReportExportHelperTest {
         assertTrue(csv.contains("\"Line1\nLine2, \"\"quoted\"\"\""))
         assertTrue(csv.contains("\"Ops, Lead\""))
         assertTrue(csv.contains("NOTE_UPDATED: Note saved: \"\"Check, \"\"curb\"\" drain\"\" (Ops, Lead)"))
-        assertTrue(csv.contains(",N/A,77.5946,"))
+        assertTrue(csv.contains(",N/A,77.59460,"))
     }
 
     @Test
     fun generateSessionCsv_filtersOnlySelectedSessionEventsAndAuditActions() {
         val otherEvent = sampleEvent.copy(eventId = 202, sessionId = "sess-02", className = "Alligator Crack", severity = "LOW")
         val actions = listOf(
-            ReviewActionEntity(actionId = 1L, eventId = 101L, action = "CONFIRMED", actionAt = 1700000100000L),
-            ReviewActionEntity(actionId = 2L, eventId = 202L, action = "DISMISSED", actionAt = 1700000200000L)
+            ReviewActionEntity(1L, 101L, "CONFIRMED", actionAt = 1700000100000L),
+            ReviewActionEntity(2L, 202L, "DISMISSED", actionAt = 1700000200000L)
         )
         val csv = ReportExportHelper.generateSessionCsv(sampleSession, listOf(sampleEvent, otherEvent), actions)
         val lines = csv.trim().split("\n")
 
-        assertEquals(2, lines.size)
-        assertTrue(lines[1].contains("101,sess-01"))
-        assertTrue(lines[1].contains("CONFIRMED: Defect confirmed."))
+        assertEquals(7, lines.size)
+        assertTrue(lines[2].startsWith("sess-01,"))
+        assertTrue(lines[6].contains("101,sess-01"))
+        assertTrue(lines[6].contains("CONFIRMED: Defect confirmed."))
         assertTrue(!csv.contains("sess-02"))
         assertTrue(!csv.contains("Alligator Crack"))
         assertTrue(!csv.contains("DISMISSED"))
     }
 
     @Test
-    fun generateSessionCsv_withNoMatchingEvents_returnsHeaderOnly() {
+    fun generateSessionCsv_withNoMatchingEvents_returnsSessionSummaryAndEventHeader() {
         val otherEvent = sampleEvent.copy(eventId = 202, sessionId = "sess-02")
         val csv = ReportExportHelper.generateSessionCsv(sampleSession, listOf(otherEvent))
+        val lines = csv.trim().split("\n")
 
-        assertEquals("$expectedHeader\n", csv)
+        assertEquals(6, lines.size)
+        assertTrue(lines[2].startsWith("sess-01,"))
+        assertEquals(expectedHeader, lines[5].trim())
     }
 
     @Test

@@ -11,7 +11,7 @@ import java.util.Locale
 
 /**
  * Pure JVM formatter transforming RoadLens sessions, detections, and audit trails
- * into structured PDF report data. Strictly under 200 lines per project engineering rules.
+ * into structured PDF report data. Strictly under 150 lines per project engineering rules.
  */
 object ReportPdfFormatter {
 
@@ -34,17 +34,37 @@ object ReportPdfFormatter {
             events
         }
         val scopedEventIds = scopedEvents.mapTo(HashSet()) { it.eventId }
-        val actionsByEvent = reviewActions
-            .filter { it.eventId in scopedEventIds }
-            .groupBy { it.eventId }
-
+        val scopedActions = reviewActions.filter { it.eventId in scopedEventIds }
+        val actionsByEvent = scopedActions.groupBy { it.eventId }
         val sessionMap = scopedSessions.associateBy { it.sessionId }
         val eventsBySession = scopedEvents.groupBy { it.sessionId }
 
         val activeEvents = scopedEvents.filter { it.reviewStatus != ReviewStatus.DISMISSED.name }
         val potholes = activeEvents.count { it.effectiveClassId == 3 }
         val cracks = activeEvents.count { it.effectiveClassId in listOf(0, 1, 2) }
-        val other = activeEvents.size - potholes - cracks
+        val totalDistanceM = scopedSessions
+            .sumOf { s -> s.distanceM.takeIf { it.isFinite() && it >= 0f }?.toDouble() ?: 0.0 }
+            .toFloat()
+        val totalFrames = scopedSessions.sumOf { it.totalAnalyzedFrames.coerceAtLeast(0) }
+        val totalGpsFixes = scopedSessions.sumOf { it.validGpsFixCount.coerceAtLeast(0) }
+        val sessionDurations = scopedSessions.mapNotNull { SessionDurationFormatter.computeDurationMs(it.startedAt, it.endedAt) }
+        val totalDurationMs = sessionDurations.fold(0L) { acc, d ->
+            if (Long.MAX_VALUE - acc < d) Long.MAX_VALUE else acc + d
+        }
+        val formattedTotalDuration = when {
+            scopedSessions.isEmpty() -> "0s"
+            targetSession != null -> SessionDurationFormatter.formatSessionDuration(
+                targetSession.startedAt,
+                targetSession.endedAt,
+                targetSession.status
+            )
+            sessionDurations.isNotEmpty() -> SessionDurationFormatter.formatDuration(totalDurationMs)
+            scopedSessions.any { it.status.trim() != "COMPLETED" } -> "In progress"
+            else -> "N/A"
+        }
+        val overallFindingsPerKm = GeoDistanceHelper.formatFindingsPerKm(
+            GeoDistanceHelper.computeFindingsPerKm(activeEvents.size, totalDistanceM)
+        )
 
         val summary = PdfReportSummary(
             totalSessions = scopedSessions.size,
@@ -52,7 +72,7 @@ object ReportPdfFormatter {
             activeDefects = activeEvents.size,
             potholes = potholes,
             cracks = cracks,
-            otherDefects = other,
+            otherDefects = activeEvents.size - potholes - cracks,
             confirmedCount = scopedEvents.count { it.reviewStatus == ReviewStatus.CONFIRMED.name },
             pendingCount = scopedEvents.count { it.reviewStatus == ReviewStatus.PENDING.name },
             dismissedCount = scopedEvents.count { it.reviewStatus == ReviewStatus.DISMISSED.name },
@@ -61,108 +81,45 @@ object ReportPdfFormatter {
             mediumCount = scopedEvents.count { DefectSeverity.fromDbValue(it.severity) == DefectSeverity.MEDIUM },
             lowCount = scopedEvents.count { DefectSeverity.fromDbValue(it.severity) == DefectSeverity.LOW },
             unassignedSeverityCount = scopedEvents.count { DefectSeverity.fromDbValue(it.severity) == null },
-            totalAuditActions = actionsByEvent.values.sumOf { it.size }
+            totalAuditActions = scopedActions.size,
+            totalDistanceM = totalDistanceM,
+            formattedTotalDistance = GeoDistanceHelper.formatDistance(totalDistanceM),
+            totalAnalyzedFrames = totalFrames,
+            totalValidGpsFixes = totalGpsFixes,
+            totalDurationMs = totalDurationMs,
+            formattedTotalDuration = formattedTotalDuration,
+            overallFindingsPerKmText = overallFindingsPerKm
         )
 
         val sessionRows = scopedSessions.map { session ->
-            val sessionEvents = eventsBySession[session.sessionId].orEmpty()
-            val sessionActive = sessionEvents.filter { it.reviewStatus != ReviewStatus.DISMISSED.name }
-            val start = session.startLocation?.takeIf { it.isNotBlank() } ?: "Origin"
-            val stop = session.stopLocation?.takeIf { it.isNotBlank() } ?: "In progress"
-            PdfSessionRow(
-                sessionId = session.sessionId,
-                vehicleLabel = session.vehicleLabel,
-                routeLabel = session.routeLabel,
-                routePath = "$start -> $stop",
-                status = session.status,
-                startedAtText = formatter.format(Date(session.startedAt)),
-                endedAtText = session.endedAt?.let { formatter.format(Date(it)) } ?: "Active",
-                activeDefectCount = sessionActive.size,
-                potholeCount = sessionActive.count { it.effectiveClassId == 3 },
-                crackCount = sessionActive.count { it.effectiveClassId in listOf(0, 1, 2) },
-                snapshotCount = sessionActive.mapNotNull { it.evidencePath ?: it.originalEvidencePath }.distinct().size,
-                operatorLabel = session.operatorLabel?.trim().orEmpty(),
-                sourceMode = session.sourceMode,
-                modelVersion = session.modelVersion
-            )
+            ReportPdfRowBuilder.buildSessionRow(session, eventsBySession[session.sessionId].orEmpty(), formatter)
         }
-
         val defectMap = scopedEvents.associateBy { it.eventId }
         val defectRows = scopedEvents.map { event ->
-            val session = sessionMap[event.sessionId]
-            val chronological = ReviewAuditFormatter.sortChronological(actionsByEvent[event.eventId].orEmpty())
-            val lastAction = chronological.lastOrNull()
-            val lastAuditSummary = lastAction?.let {
-                val formatted = ReviewAuditFormatter.format(it)
-                "${formatter.format(Date(it.actionAt))} | ${it.action}: ${formatted.description}"
-            }.orEmpty()
-            val lastReviewer = chronological.lastOrNull { !it.reviewerLabel.isNullOrBlank() }?.reviewerLabel.orEmpty()
-            val gpsText = if (event.latitude != null && event.longitude != null) {
-                String.format(Locale.US, "%.5f, %.5f", event.latitude, event.longitude)
-            } else {
-                "N/A"
-            }
-            val severity = DefectSeverity.fromDbValue(event.severity)?.label ?: "Unassigned"
-            PdfDefectRow(
-                eventId = event.eventId,
-                sessionLabel = session?.let { "${it.vehicleLabel} (${it.routeLabel})" } ?: event.sessionId,
-                capturedAtText = formatter.format(Date(event.capturedAt)),
-                effectiveClassification = event.effectiveClassName,
-                originalAiClassification = event.className,
-                isRelabelled = event.isRelabelled,
-                confidenceText = String.format(Locale.US, "%.0f%%", event.confidence * 100f),
-                gpsText = gpsText,
-                locationSource = event.locationSource,
-                reviewStatus = event.reviewStatus,
-                severityText = severity,
-                reviewedAtText = event.reviewedAt?.let { formatter.format(Date(it)) } ?: "Not reviewed",
-                notes = event.notes?.takeIf { it.isNotBlank() }.orEmpty(),
-                auditActionCount = chronological.size,
-                lastAuditSummary = lastAuditSummary,
-                lastReviewer = lastReviewer
-            )
+            ReportPdfRowBuilder.buildDefectRow(event, sessionMap[event.sessionId], actionsByEvent[event.eventId].orEmpty(), formatter)
         }
-
-        val auditEntries = ReviewAuditFormatter
-            .sortChronological(reviewActions.filter { it.eventId in scopedEventIds })
-            .map { action ->
-                val formatted = ReviewAuditFormatter.format(action)
-                val ev = defectMap[action.eventId]
-                val defectLabel = ev?.let { "#${it.eventId} ${it.effectiveClassName}" } ?: "#${action.eventId}"
-                PdfAuditEntry(
-                    eventId = action.eventId,
-                    defectLabel = defectLabel,
-                    timestampText = formatter.format(Date(action.actionAt)),
-                    actionType = action.action,
-                    title = formatted.title,
-                    description = formatted.description,
-                    reviewerLabel = formatted.reviewerLabel.orEmpty()
-                )
-            }
+        val auditEntries = ReportPdfRowBuilder.buildAuditEntries(scopedActions, defectMap, formatter)
 
         val operators = scopedSessions.mapNotNull { it.operatorLabel?.trim()?.takeIf { op -> op.isNotEmpty() } }.distinct()
-        val operatorSummary = operators.joinToString(", ")
-        val earliestStart = scopedSessions.minOfOrNull { it.startedAt }
-        val latestEnd = scopedSessions.mapNotNull { it.endedAt }.maxOrNull()
+        val operatorSummary = operators.joinToString(", ").ifBlank { "Not provided" }
+        val earliestStart = scopedSessions.minOfOrNull { it.startedAt }?.takeIf { it > 0L }
+        val latestEnd = scopedSessions.mapNotNull { it.endedAt?.takeIf { e -> e > 0L } }.maxOrNull()
         val inspectionWindowText = when {
             earliestStart != null && latestEnd != null -> "${formatter.format(Date(earliestStart))} -> ${formatter.format(Date(latestEnd))}"
             earliestStart != null -> "Started ${formatter.format(Date(earliestStart))}"
             else -> ""
         }
-        val modes = scopedSessions.map { it.sourceMode }.filter { it.isNotBlank() }.distinct().joinToString(", ")
-        val models = scopedSessions.map { it.modelVersion }.filter { it.isNotBlank() }.distinct().joinToString(", ")
-        val totalGpsFixes = scopedSessions.sumOf { it.validGpsFixCount }
+        val modes = scopedSessions.map { it.sourceMode.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(", ")
+        val models = scopedSessions.map { it.modelVersion.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(", ")
         val telemetryParts = listOfNotNull(
             modes.takeIf { it.isNotEmpty() }?.let { "Mode: $it" },
             models.takeIf { it.isNotEmpty() }?.let { "Model: $it" },
-            totalGpsFixes.takeIf { it > 0 }?.let { "GPS Fixes: $it" }
+            "Distance: ${summary.formattedTotalDistance}",
+            "Frames: $totalFrames",
+            "GPS Fixes: $totalGpsFixes"
         )
 
-        val title = if (targetSession != null) {
-            "RoadLens Session Inspection Report"
-        } else {
-            "RoadLens Fleet Inspection Report"
-        }
+        val title = if (targetSession != null) "RoadLens Session Inspection Report" else "RoadLens Fleet Inspection Report"
         val subtitle = if (targetSession != null) {
             "Vehicle: ${targetSession.vehicleLabel} | Route: ${targetSession.routeLabel}"
         } else {

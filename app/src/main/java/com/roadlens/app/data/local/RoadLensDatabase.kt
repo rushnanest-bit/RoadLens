@@ -7,6 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.roadlens.app.data.local.dao.DetectionEventDao
+import com.roadlens.app.data.local.dao.ExportSnapshotDao
 import com.roadlens.app.data.local.dao.HazardClusterDao
 import com.roadlens.app.data.local.dao.ReviewActionDao
 import com.roadlens.app.data.local.dao.ScanSessionDao
@@ -35,6 +36,7 @@ abstract class RoadLensDatabase : RoomDatabase() {
     abstract fun detectionEventDao(): DetectionEventDao
     abstract fun hazardClusterDao(): HazardClusterDao
     abstract fun reviewActionDao(): ReviewActionDao
+    abstract fun exportSnapshotDao(): ExportSnapshotDao
 
     companion object {
         @Volatile

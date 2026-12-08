@@ -1,19 +1,14 @@
 package com.roadlens.app.domain.util
 
 import android.content.Context
-import android.content.Intent
-import androidx.core.content.FileProvider
 import com.roadlens.app.data.local.entity.DetectionEventEntity
 import com.roadlens.app.data.local.entity.ReviewActionEntity
 import com.roadlens.app.data.local.entity.ScanSessionEntity
 import com.roadlens.app.domain.model.DefectSeverity
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
- * Utility helper for formatting and exporting inspection CSV & PDF reports.
+ * Utility helper for formatting and exporting two-section inspection CSV & PDF reports.
  * Strictly under 150 lines per project engineering rules.
  */
 object ReportExportHelper {
@@ -24,72 +19,70 @@ object ReportExportHelper {
             "Final Class ID,Final Classification,Notes,Reviewed At,Audit Action Count,Last Audit Action," +
             "Last Reviewer,Audit Trail,BBox Left,BBox Top,BBox Right,BBox Bottom,Evidence Path,Original Evidence Path\n"
 
-    private val dateFormatThreadLocal = object : ThreadLocal<SimpleDateFormat>() {
-        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-    }
-
-    fun escapeCsv(value: String, alwaysQuote: Boolean = false): String {
-        val escaped = value.replace("\"", "\"\"")
-        val needsQuotes = alwaysQuote || escaped.contains(',') || escaped.contains('"') ||
-            escaped.contains('\n') || escaped.contains('\r')
-        return if (needsQuotes) "\"$escaped\"" else escaped
-    }
+    fun escapeCsv(value: String, alwaysQuote: Boolean = false): String =
+        CsvSessionSummaryFormatter.escapeCsv(value, alwaysQuote = alwaysQuote)
 
     fun generateCsv(
         sessions: List<ScanSessionEntity>,
         events: List<DetectionEventEntity>,
         reviewActions: List<ReviewActionEntity> = emptyList()
     ): String {
-        val sb = StringBuilder(CSV_HEADER)
-        val formatter = dateFormatThreadLocal.get() ?: SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        val sb = StringBuilder()
         val sessionMap = sessions.associateBy { it.sessionId }
+        val eventsBySession = events.groupBy { it.sessionId }
         val actionsByEvent = reviewActions.groupBy { it.eventId }
+
+        CsvSessionSummaryFormatter.appendSessionSummarySection(sb, sessions, eventsBySession)
+        sb.append(CsvSessionSummaryFormatter.SECTION_2_TITLE).append('\n')
+        sb.append(CSV_HEADER)
 
         for (event in events) {
             val session = sessionMap[event.sessionId]
-            val accuracy = event.gpsAccuracyM?.let { String.format(Locale.US, "%.1f", it) } ?: "N/A"
+            val accuracy = CsvSessionSummaryFormatter.formatAccuracyMeters(event.gpsAccuracyM)
             val severity = DefectSeverity.fromDbValue(event.severity)?.name.orEmpty()
-            val reviewedAtText = event.reviewedAt?.let { formatter.format(Date(it)) }.orEmpty()
+            val reviewedAtText = event.reviewedAt?.takeIf { it > 0L }
+                ?.let { CsvSessionSummaryFormatter.formatTimestamp(it) }
+                .orEmpty()
             val chronologicalActions = ReviewAuditFormatter.sortChronological(actionsByEvent[event.eventId].orEmpty())
             val lastAction = chronologicalActions.lastOrNull()?.action.orEmpty()
             val lastReviewer = chronologicalActions.lastOrNull { !it.reviewerLabel.isNullOrBlank() }?.reviewerLabel.orEmpty()
             val auditTrail = chronologicalActions.joinToString(" | ") { action ->
                 val formatted = ReviewAuditFormatter.format(action)
-                val ts = formatter.format(Date(action.actionAt))
+                val ts = CsvSessionSummaryFormatter.formatTimestamp(action.actionAt)
                 val reviewerSuffix = formatted.reviewerLabel?.let { " ($it)" } ?: ""
                 "[$ts] ${action.action}: ${formatted.description}$reviewerSuffix"
             }
 
             val row = listOf(
                 event.eventId.toString(),
-                escapeCsv(event.sessionId),
-                escapeCsv(session?.vehicleLabel ?: "Unknown", alwaysQuote = true),
-                escapeCsv(session?.routeLabel ?: "Unknown"),
-                escapeCsv(formatter.format(Date(event.capturedAt)), alwaysQuote = true),
-                escapeCsv(event.className, alwaysQuote = true),
-                String.format(Locale.US, "%.2f", event.confidence),
-                event.latitude?.toString() ?: "N/A",
-                event.longitude?.toString() ?: "N/A",
+                CsvSessionSummaryFormatter.escapeUntrustedText(event.sessionId),
+                CsvSessionSummaryFormatter.escapeUntrustedText(session?.vehicleLabel ?: "Unknown", alwaysQuote = true),
+                CsvSessionSummaryFormatter.escapeUntrustedText(session?.routeLabel ?: "Unknown"),
+                escapeCsv(CsvSessionSummaryFormatter.formatTimestamp(event.capturedAt), alwaysQuote = true),
+                CsvSessionSummaryFormatter.escapeUntrustedText(event.className, alwaysQuote = true),
+                CsvSessionSummaryFormatter.formatConfidence(event.confidence),
+                CsvSessionSummaryFormatter.formatCoordinate(event.latitude),
+                CsvSessionSummaryFormatter.formatCoordinate(event.longitude),
                 accuracy,
-                escapeCsv(event.locationSource),
-                escapeCsv(event.reviewStatus),
-                escapeCsv(severity),
-                escapeCsv(event.reviewerClass.orEmpty()),
+                CsvSessionSummaryFormatter.escapeUntrustedText(event.locationSource),
+                CsvSessionSummaryFormatter.escapeUntrustedText(event.reviewStatus),
+                CsvSessionSummaryFormatter.escapeUntrustedText(severity),
+                CsvSessionSummaryFormatter.escapeUntrustedText(event.reviewerClass.orEmpty()),
                 event.classId.toString(),
                 event.effectiveClassId.toString(),
-                escapeCsv(event.effectiveClassName, alwaysQuote = true),
-                escapeCsv(event.notes.orEmpty()),
+                CsvSessionSummaryFormatter.escapeUntrustedText(event.effectiveClassName, alwaysQuote = true),
+                CsvSessionSummaryFormatter.escapeUntrustedText(event.notes.orEmpty()),
                 escapeCsv(reviewedAtText, alwaysQuote = reviewedAtText.isNotEmpty()),
                 chronologicalActions.size.toString(),
-                escapeCsv(lastAction),
-                escapeCsv(lastReviewer),
-                escapeCsv(auditTrail),
-                String.format(Locale.US, "%.1f", event.left),
-                String.format(Locale.US, "%.1f", event.top),
-                String.format(Locale.US, "%.1f", event.right),
-                String.format(Locale.US, "%.1f", event.bottom),
-                escapeCsv(event.evidencePath.orEmpty()),
-                escapeCsv(event.originalEvidencePath.orEmpty())
+                CsvSessionSummaryFormatter.escapeUntrustedText(lastAction),
+                CsvSessionSummaryFormatter.escapeUntrustedText(lastReviewer),
+                CsvSessionSummaryFormatter.escapeUntrustedText(auditTrail),
+                CsvSessionSummaryFormatter.formatBboxCoord(event.left),
+                CsvSessionSummaryFormatter.formatBboxCoord(event.top),
+                CsvSessionSummaryFormatter.formatBboxCoord(event.right),
+                CsvSessionSummaryFormatter.formatBboxCoord(event.bottom),
+                CsvSessionSummaryFormatter.escapeUntrustedText(event.evidencePath.orEmpty()),
+                CsvSessionSummaryFormatter.escapeUntrustedText(event.originalEvidencePath.orEmpty())
             )
             sb.append(row.joinToString(",")).append('\n')
         }
@@ -110,24 +103,29 @@ object ReportExportHelper {
 
     fun sessionShareSubject(session: ScanSessionEntity): String = "RoadLens Session Report - ${session.vehicleLabel}"
 
+    fun exportCsvFile(
+        context: Context,
+        csvContent: String,
+        fileNamePrefix: String = "roadlens_inspection_report"
+    ): File {
+        val file = ExportFileHelper.createExportFile(context, fileNamePrefix, "csv")
+        return ExportFileHelper.writeUtf8BomText(file, csvContent)
+    }
+
     fun shareCsvReport(
         context: Context,
         csvContent: String,
         fileNamePrefix: String = "roadlens_inspection_report",
         subject: String = "RoadLens Road Inspection Report"
     ) {
-        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val safePrefix = fileNamePrefix.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "roadlens_inspection_report" }
-        val file = File(exportDir, "${safePrefix}_${System.currentTimeMillis()}.csv")
-        file.writeText(csvContent)
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/csv"
-            putExtra(Intent.EXTRA_SUBJECT, subject)
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(intent, "Share Inspection Report via"))
+        val file = exportCsvFile(context, csvContent, fileNamePrefix)
+        ExportFileHelper.shareExportFile(
+            context = context,
+            file = file,
+            mimeType = "text/csv",
+            subject = subject,
+            chooserTitle = "Share Inspection Report via"
+        )
     }
 
     fun sharePdfReport(

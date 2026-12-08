@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.roadlens.app.BuildConfig
 import com.roadlens.app.data.local.RoadLensDatabase
 import com.roadlens.app.data.local.dao.DetectionEventDao
+import com.roadlens.app.data.local.dao.ExportSnapshotDao
 import com.roadlens.app.data.local.dao.HazardClusterDao
 import com.roadlens.app.data.local.dao.ReviewActionDao
 import com.roadlens.app.data.local.dao.ScanSessionDao
@@ -13,6 +14,7 @@ import com.roadlens.app.data.local.entity.ReviewActionEntity
 import com.roadlens.app.data.local.entity.ScanSessionEntity
 import com.roadlens.app.data.storage.EvidenceStorage
 import com.roadlens.app.domain.model.DefectSeverity
+import com.roadlens.app.domain.model.ExportDataSnapshot
 import com.roadlens.app.domain.model.FrameGpsSnapshot
 import com.roadlens.app.domain.model.ReviewStatus
 import com.roadlens.app.domain.model.RoadDetection
@@ -37,12 +39,14 @@ open class RoadInspectionRepository(
     injectedReviewActionDao: ReviewActionDao? = null,
     private val appVersion: String = BuildConfig.VERSION_NAME,
     private val modelVersion: String = BuildConfig.MODEL_VERSION,
-    injectedClusterDao: HazardClusterDao? = null
+    injectedClusterDao: HazardClusterDao? = null,
+    injectedExportSnapshotDao: ExportSnapshotDao? = null
 ) {
     private val sessionDao = injectedSessionDao ?: database?.scanSessionDao() ?: error("Database or DAO required")
     private val eventDao = injectedEventDao ?: database?.detectionEventDao() ?: error("Database or DAO required")
     private val reviewActionDao = injectedReviewActionDao ?: database?.reviewActionDao()
     private val clusterDao = injectedClusterDao ?: database?.hazardClusterDao()
+    private val exportSnapshotDao = injectedExportSnapshotDao ?: database?.exportSnapshotDao()
     private val clusteringEngine = clusterDao?.let { HazardClusteringEngine(eventDao, it) }
     private val reviewMutex = Mutex()
 
@@ -78,16 +82,10 @@ open class RoadInspectionRepository(
     suspend fun updateSessionStatus(sessionId: String, status: String): Int = sessionDao.updateSessionStatus(sessionId, status)
 
     suspend fun recordDetections(
-        sessionId: String,
-        detections: List<RoadDetection>,
-        timestampMs: Long,
-        lat: Double? = null,
-        lon: Double? = null,
-        accuracy: Float? = null,
-        evidencePath: String? = null,
-        originalEvidencePath: String? = null,
-        gpsTimestampMs: Long? = null,
-        gpsSnapshot: FrameGpsSnapshot? = null
+        sessionId: String, detections: List<RoadDetection>, timestampMs: Long,
+        lat: Double? = null, lon: Double? = null, accuracy: Float? = null,
+        evidencePath: String? = null, originalEvidencePath: String? = null,
+        gpsTimestampMs: Long? = null, gpsSnapshot: FrameGpsSnapshot? = null
     ) {
         if (detections.isEmpty()) return
         val evaluatedGps = GpsQualityHelper.resolveDetectionGps(gpsSnapshot, lat, lon, accuracy, gpsTimestampMs, timestampMs)
@@ -184,6 +182,8 @@ open class RoadInspectionRepository(
 
     private suspend fun <T> runInTransaction(block: suspend () -> T): T = if (database != null) database.withTransaction(block) else block()
 
+    suspend fun getFleetExportSnapshot(): ExportDataSnapshot = runInTransaction { ExportSnapshotLoader.loadFleet(sessionDao, eventDao, reviewActionDao, exportSnapshotDao) }
+    suspend fun getSessionExportSnapshot(sessionId: String): ExportDataSnapshot? = runInTransaction { ExportSnapshotLoader.loadSession(sessionId, sessionDao, eventDao, reviewActionDao) }
     fun getAllSessions(): Flow<List<ScanSessionEntity>> = sessionDao.getAllSessions()
     suspend fun getSessionById(sessionId: String): ScanSessionEntity? = sessionDao.getSessionById(sessionId)
     fun getEventsForSession(sessionId: String): Flow<List<DetectionEventEntity>> = eventDao.getEventsForSession(sessionId)

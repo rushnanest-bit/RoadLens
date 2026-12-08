@@ -15,7 +15,14 @@ data class PdfReportSummary(
     val mediumCount: Int,
     val lowCount: Int,
     val unassignedSeverityCount: Int,
-    val totalAuditActions: Int
+    val totalAuditActions: Int,
+    val totalDistanceM: Float = 0f,
+    val formattedTotalDistance: String = "0 m",
+    val totalAnalyzedFrames: Int = 0,
+    val totalValidGpsFixes: Int = 0,
+    val totalDurationMs: Long = 0L,
+    val formattedTotalDuration: String = "0s",
+    val overallFindingsPerKmText: String = "N/A"
 )
 
 data class PdfSessionRow(
@@ -32,7 +39,13 @@ data class PdfSessionRow(
     val snapshotCount: Int,
     val operatorLabel: String = "",
     val sourceMode: String = "",
-    val modelVersion: String = ""
+    val modelVersion: String = "",
+    val durationText: String = "",
+    val formattedDistance: String = "",
+    val totalAnalyzedFrames: Int = 0,
+    val validGpsFixCount: Int = 0,
+    val dismissedDefectCount: Int = 0,
+    val findingsPerKmText: String = "N/A"
 )
 
 data class PdfDefectRow(
@@ -51,7 +64,11 @@ data class PdfDefectRow(
     val notes: String,
     val auditActionCount: Int,
     val lastAuditSummary: String,
-    val lastReviewer: String
+    val lastReviewer: String,
+    val reviewerClass: String = "",
+    val gpsAccuracyText: String = "N/A",
+    val evidenceReference: String = "",
+    val evidenceAvailability: String = "Not captured"
 )
 
 data class PdfAuditEntry(

@@ -15,15 +15,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.roadlens.app.data.local.entity.ScanSessionEntity
+import com.roadlens.app.domain.util.ExportFileHelper
 import com.roadlens.app.domain.util.PdfReportDocumentData
 import com.roadlens.app.domain.util.ReportExportHelper
+import com.roadlens.app.domain.util.ReportPdfExporter
 import com.roadlens.app.ui.components.ReportMetricItem
 import com.roadlens.app.ui.components.ReportSessionCard
 import com.roadlens.app.ui.components.SessionDetailDialog
 import com.roadlens.app.ui.viewmodel.ReportViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * Enterprise road inspection reporting screen with history list and CSV/PDF export.
+ * Enterprise road inspection reporting screen with history list and snapshot-backed CSV/PDF export.
  * Strictly under 200 lines per project engineering rules.
  */
 @Composable
@@ -40,40 +44,31 @@ fun ReportScreen(
     val activeHazards by viewModel.totalActiveHazards.collectAsState()
     val activePotholes by viewModel.totalActivePotholes.collectAsState()
     val selectedDetail by viewModel.selectedSessionDetail.collectAsState()
+    val isExporting by viewModel.isExporting.collectAsState()
+    val exportError by viewModel.exportError.collectAsState()
 
     val brandNavy = Color(0xFF0B1F3A)
-    val shareCsv: (String, String, String) -> Unit = { csv, prefix, subject ->
-        onShareCsv?.invoke(csv, prefix, subject)
-            ?: ReportExportHelper.shareCsvReport(context, csv, prefix, subject)
+    val shareCsv: suspend (String, String, String) -> Unit = { csv, prefix, subject ->
+        if (onShareCsv != null) {
+            onShareCsv.invoke(csv, prefix, subject)
+        } else {
+            val file = withContext(Dispatchers.IO) { ReportExportHelper.exportCsvFile(context, csv, prefix) }
+            ExportFileHelper.shareExportFile(context, file, "text/csv", subject, "Share Inspection Report via")
+        }
     }
-    val sharePdf: (PdfReportDocumentData, String, String) -> Unit = { pdfData, prefix, subject ->
-        onSharePdf?.invoke(pdfData, prefix, subject)
-            ?: ReportExportHelper.sharePdfReport(context, pdfData, prefix, subject)
+    val sharePdf: suspend (PdfReportDocumentData, String, String) -> Unit = { pdfData, prefix, subject ->
+        if (onSharePdf != null) {
+            onSharePdf.invoke(pdfData, prefix, subject)
+        } else {
+            val file = withContext(Dispatchers.IO) { ReportPdfExporter.exportPdfFile(context, pdfData, prefix) }
+            ExportFileHelper.shareExportFile(context, file, "application/pdf", subject, "Share Inspection PDF via")
+        }
     }
     val exportSessionCsv: (ScanSessionEntity) -> Unit = { session ->
-        shareCsv(
-            viewModel.generateSessionCsv(session),
-            ReportExportHelper.sessionFilePrefix(session),
-            ReportExportHelper.sessionShareSubject(session)
-        )
+        viewModel.exportSessionCsv(session.sessionId, shareCsv)
     }
     val exportSessionPdf: (ScanSessionEntity) -> Unit = { session ->
-        sharePdf(
-            viewModel.buildSessionPdfReport(session),
-            ReportExportHelper.sessionFilePrefix(session),
-            "${ReportExportHelper.sessionShareSubject(session)} (PDF)"
-        )
-    }
-
-    val exportAllCsv: () -> Unit = {
-        viewModel.generateAllSessionsCsv()?.let { csv ->
-            shareCsv(csv, "roadlens_inspection_report", "RoadLens Road Inspection Report")
-        }
-    }
-    val exportAllPdf: () -> Unit = {
-        viewModel.buildAllSessionsPdfReport()?.let { pdfData ->
-            sharePdf(pdfData, "roadlens_inspection_report", "RoadLens Road Inspection Report (PDF)")
-        }
+        viewModel.exportSessionPdf(session.sessionId, onReady = sharePdf)
     }
 
     selectedDetail?.let { detail ->
@@ -83,6 +78,21 @@ fun ReportScreen(
             onExportCsv = { exportSessionCsv(detail.session) },
             onExportPdf = { exportSessionPdf(detail.session) },
             onDeleteSession = { viewModel.deleteSession(detail.session.sessionId) }
+        )
+    }
+
+    exportError?.let { errorMessage ->
+        AlertDialog(
+            onDismissRequest = { viewModel.clearExportError() },
+            title = { Text("Export Failed", fontWeight = FontWeight.Bold, color = brandNavy) },
+            text = { Text(errorMessage, fontSize = 13.sp, color = Color(0xFF334155)) },
+            confirmButton = {
+                TextButton(onClick = { viewModel.clearExportError() }) {
+                    Text("Dismiss", fontWeight = FontWeight.SemiBold, color = brandNavy)
+                }
+            },
+            containerColor = Color.White,
+            shape = RoundedCornerShape(14.dp)
         )
     }
 
@@ -100,7 +110,7 @@ fun ReportScreen(
                 onClick = { exportMenuExpanded = true },
                 colors = ButtonDefaults.buttonColors(containerColor = brandNavy),
                 shape = RoundedCornerShape(10.dp),
-                enabled = hasExportableData,
+                enabled = hasExportableData && !isExporting,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Export", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -114,17 +124,21 @@ fun ReportScreen(
                     text = { Text("Export as CSV", color = brandNavy, fontWeight = FontWeight.SemiBold, fontSize = 13.sp) },
                     onClick = {
                         exportMenuExpanded = false
-                        exportAllCsv()
+                        viewModel.exportFleetCsv(shareCsv)
                     }
                 )
                 DropdownMenuItem(
                     text = { Text("Export as PDF", color = brandNavy, fontWeight = FontWeight.SemiBold, fontSize = 13.sp) },
                     onClick = {
                         exportMenuExpanded = false
-                        exportAllPdf()
+                        viewModel.exportFleetPdf(onReady = sharePdf)
                     }
                 )
             }
+        }
+        if (isExporting) {
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Color(0xFF0EA5A4))
         }
 
         Spacer(Modifier.height(14.dp))
@@ -134,10 +148,7 @@ fun ReportScreen(
             shadowElevation = 2.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier.padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceAround
-            ) {
+            Row(modifier = Modifier.padding(16.dp), horizontalArrangement = Arrangement.SpaceAround) {
                 ReportMetricItem("Total Drives", sessions.size.toString(), brandNavy)
                 ReportMetricItem("Logged Hazards", activeHazards.toString(), Color(0xFF0EA5A4))
                 ReportMetricItem("Potholes", activePotholes.toString(), Color(0xFFF59E0B))
@@ -151,9 +162,7 @@ fun ReportScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("INSPECTION SESSIONS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF6B7280))
-            if (sessions.isNotEmpty()) {
-                Text("Tap a session to view or export", fontSize = 11.sp, color = Color(0xFF9CA3AF))
-            }
+            if (sessions.isNotEmpty()) Text("Tap a session to view or export", fontSize = 11.sp, color = Color(0xFF9CA3AF))
         }
         Spacer(Modifier.height(8.dp))
 

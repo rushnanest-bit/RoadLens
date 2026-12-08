@@ -47,12 +47,16 @@ internal class ReportPdfDetailRenderer(private val h: ReportPdfCanvasHelper) {
                 c?.drawText(line, MARGIN_X + 378f, baseY + lineIdx * 12f, h.metaPaint)
             }
 
-            var subY = baseY + layout.topLinesCount * 13f + 2f
+            var subY = baseY + layout.topHeight + 2f
             for (line in layout.contextLines) {
                 c?.drawText(line, MARGIN_X + 46f, subY, h.metaPaint)
                 subY += 12f
             }
             for (line in layout.relabelLines) {
+                c?.drawText(line, MARGIN_X + 46f, subY, h.metaPaint)
+                subY += 12f
+            }
+            for (line in layout.evidenceLines) {
                 c?.drawText(line, MARGIN_X + 46f, subY, h.metaPaint)
                 subY += 12f
             }
@@ -68,26 +72,41 @@ internal class ReportPdfDetailRenderer(private val h: ReportPdfCanvasHelper) {
 
     private fun computeDefectLayout(defect: PdfDefectRow): DefectRowLayout {
         val classLines = h.wrapText(defect.effectiveClassification, h.boldBodyPaint, 136f, maxLines = 2)
-        val gpsLabel = if (defect.gpsText == "N/A") "Unlocated" else "${defect.gpsText} (${defect.locationSource})"
-        val gpsLines = h.wrapText(gpsLabel, h.metaPaint, 133f, maxLines = 2)
-        val topLinesCount = maxOf(classLines.size, gpsLines.size, 1)
+        val gpsLabel = if (defect.gpsText == "N/A") {
+            "Unlocated (Acc: ${defect.gpsAccuracyText})"
+        } else {
+            "${defect.gpsText} (${defect.locationSource}, Acc: ${defect.gpsAccuracyText})"
+        }
+        val gpsLines = h.wrapText(gpsLabel, h.metaPaint, 133f, maxLines = 3)
+        val topHeight = maxOf(classLines.size * 13f, gpsLines.size * 12f, 13f)
 
         val contextMeta = "${defect.sessionLabel}  •  ${defect.capturedAtText}  •  Reviewed: ${defect.reviewedAtText}"
         val contextLines = h.wrapText(contextMeta, h.metaPaint, CONTENT_WIDTH - 54f, maxLines = 2)
-        val relabelLines = if (defect.isRelabelled) {
-            h.wrapText("AI Original: ${defect.originalAiClassification}", h.metaPaint, CONTENT_WIDTH - 54f, maxLines = 2)
+        val relabelLines = if (defect.isRelabelled || defect.reviewerClass.isNotBlank()) {
+            val parts = listOfNotNull(
+                if (defect.isRelabelled) "AI Original: ${defect.originalAiClassification}" else null,
+                defect.reviewerClass.takeIf { it.isNotBlank() }?.let { "Reviewer Class: $it" }
+            )
+            h.wrapText(parts.joinToString("  •  "), h.metaPaint, CONTENT_WIDTH - 54f, maxLines = 2)
         } else {
             emptyList()
         }
+        val evRef = defect.evidenceReference.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+        val evidenceLines = h.wrapText(
+            "Evidence: ${defect.evidenceAvailability}$evRef",
+            h.metaPaint,
+            CONTENT_WIDTH - 54f,
+            maxLines = 2
+        )
         val noteLines = if (defect.notes.isNotBlank()) {
             h.wrapText("Note: ${defect.notes}", h.bodyPaint, CONTENT_WIDTH - 54f, maxLines = 5)
         } else {
             emptyList()
         }
-        val rowH = 8f + topLinesCount * 13f + 2f +
-            (contextLines.size + relabelLines.size) * 12f +
+        val rowH = 8f + topHeight + 2f +
+            (contextLines.size + relabelLines.size + evidenceLines.size) * 12f +
             noteLines.size * 13.5f + 8f
-        return DefectRowLayout(classLines, gpsLines, topLinesCount, contextLines, relabelLines, noteLines, rowH)
+        return DefectRowLayout(classLines, gpsLines, topHeight, contextLines, relabelLines, evidenceLines, noteLines, rowH)
     }
 
     private fun drawDefectTableHeader() {
@@ -170,12 +189,8 @@ internal class ReportPdfDetailRenderer(private val h: ReportPdfCanvasHelper) {
     }
 
     private data class DefectRowLayout(
-        val classLines: List<String>,
-        val gpsLines: List<String>,
-        val topLinesCount: Int,
-        val contextLines: List<String>,
-        val relabelLines: List<String>,
-        val noteLines: List<String>,
-        val rowH: Float
+        val classLines: List<String>, val gpsLines: List<String>, val topHeight: Float,
+        val contextLines: List<String>, val relabelLines: List<String>,
+        val evidenceLines: List<String>, val noteLines: List<String>, val rowH: Float
     )
 }

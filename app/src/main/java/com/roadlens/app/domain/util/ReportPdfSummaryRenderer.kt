@@ -25,10 +25,17 @@ internal class ReportPdfSummaryRenderer(private val h: ReportPdfCanvasHelper) {
             if (singleSession != null) {
                 add(("Session ID" to singleSession.sessionId) to ("Vehicle / Route" to "${singleSession.vehicleLabel} (${singleSession.routeLabel})"))
                 add(("Route Path" to singleSession.routePath) to ("Status" to singleSession.status))
+                add(("Started" to singleSession.startedAtText) to ("Ended" to singleSession.endedAtText))
+                add(("Duration" to singleSession.durationText) to ("Distance" to singleSession.formattedDistance))
+                add(("Frames" to "${singleSession.totalAnalyzedFrames}") to ("Valid GPS Fixes" to "${singleSession.validGpsFixCount}"))
+                add(("Findings / km" to singleSession.findingsPerKmText) to ("Active / Dismissed" to "${singleSession.activeDefectCount} / ${singleSession.dismissedDefectCount}"))
+                add(("Operator(s)" to singleSession.operatorLabel.ifBlank { "Not provided" }) to ("Audit Actions" to "${data.summary.totalAuditActions}"))
             } else {
                 add(("Sessions Covered" to "${data.summary.totalSessions}") to ("Total Audit Actions" to "${data.summary.totalAuditActions}"))
+                add(("Total Distance" to data.summary.formattedTotalDistance) to ("Total Duration" to data.summary.formattedTotalDuration))
+                add(("Analyzed Frames" to "${data.summary.totalAnalyzedFrames}") to ("Valid GPS Fixes" to "${data.summary.totalValidGpsFixes}"))
+                add(("Findings / km" to data.summary.overallFindingsPerKmText) to ("Operator(s)" to data.operatorSummary.ifBlank { "Not provided" }))
             }
-            add(("Operator(s)" to data.operatorSummary.ifBlank { "Not specified" }) to (if (singleSession != null) ("Audit Actions" to "${data.summary.totalAuditActions}") else ("" to "")))
             if (data.inspectionWindowText.isNotBlank()) add(("Window" to data.inspectionWindowText) to ("" to ""))
             if (data.telemetrySummary.isNotBlank()) add(("Telemetry" to data.telemetrySummary) to ("" to ""))
         }
@@ -45,7 +52,7 @@ internal class ReportPdfSummaryRenderer(private val h: ReportPdfCanvasHelper) {
         }
 
         val lineH = 12f
-        val rowGap = 7f
+        val rowGap = 6f
         val bodyH = wrappedRows.sumOf { (it.third * lineH + rowGap).toDouble() }.toFloat() - rowGap
         val cardHeight = 24f + bodyH
         h.drawSectionHeading("1. REPORT OVERVIEW", cardHeight)
@@ -68,7 +75,7 @@ internal class ReportPdfSummaryRenderer(private val h: ReportPdfCanvasHelper) {
             }
             rowY += lineCount * lineH + rowGap
         }
-        h.y += cardHeight + 18f
+        h.y += cardHeight + 16f
     }
 
     private fun renderDetectionSummarySection(s: PdfReportSummary) {
@@ -122,33 +129,35 @@ internal class ReportPdfSummaryRenderer(private val h: ReportPdfCanvasHelper) {
             h.y + 39f,
             h.bodyPaint
         )
-        c?.drawText("Recorded audit actions: ${s.totalAuditActions}", rightBoxX + 12f, h.y + 56f, h.metaPaint)
-        h.y += boxH + 18f
+        c?.drawText(h.truncate("Audit actions: ${s.totalAuditActions}   |   Density: ${s.overallFindingsPerKmText}", h.metaPaint, boxW - 24f), rightBoxX + 12f, h.y + 56f, h.metaPaint)
+        h.y += boxH + 16f
     }
 
     private fun renderSessionsSection(sessions: List<PdfSessionRow>) {
-        if (sessions.isEmpty()) return
-        h.drawSectionHeading("3. INSPECTION SESSIONS (${sessions.size})", 64f)
+        if (sessions.isEmpty()) {
+            h.drawSectionHeading("3. INSPECTION SESSIONS (0)", 42f)
+            h.ensureSpace(42f)
+            h.fillPaint.color = h.surfaceSoft
+            h.canvas?.drawRoundRect(MARGIN_X, h.y, PAGE_WIDTH - MARGIN_X, h.y + 32f, 6f, 6f, h.fillPaint)
+            h.canvas?.drawRoundRect(MARGIN_X, h.y, PAGE_WIDTH - MARGIN_X, h.y + 32f, 6f, 6f, h.strokePaint)
+            h.canvas?.drawText("No inspection sessions recorded in this scope.", MARGIN_X + 12f, h.y + 19.5f, h.metaPaint)
+            h.y += 46f
+            return
+        }
+        h.drawSectionHeading("3. INSPECTION SESSIONS (${sessions.size})", 74f)
         drawSessionTableHeader()
         sessions.forEachIndexed { idx, session ->
-            val meta = buildString {
-                append(session.routePath)
-                if (session.operatorLabel.isNotBlank()) append("  •  Operator: ${session.operatorLabel}")
-            }
+            val routeMeta = "${session.routePath}  •  Ended: ${session.endedAtText}  •  Operator: ${session.operatorLabel.ifBlank { "Not provided" }}"
+            val telemetryMeta = "Duration: ${session.durationText.ifBlank { "N/A" }}  •  Distance: ${session.formattedDistance.ifBlank { "0 m" }}  •  Frames: ${session.totalAnalyzedFrames}  •  GPS Fixes: ${session.validGpsFixCount}  •  Dismissed: ${session.dismissedDefectCount}  •  Findings/km: ${session.findingsPerKmText}"
             val titleLines = h.wrapText("${session.vehicleLabel} (${session.routeLabel})", h.boldBodyPaint, 146f, maxLines = 2)
-            val metaLines = h.wrapText(meta, h.metaPaint, CONTENT_WIDTH - 16f, maxLines = 2)
+            val metaLines = h.wrapText(routeMeta, h.metaPaint, CONTENT_WIDTH - 16f, maxLines = 2) +
+                h.wrapText(telemetryMeta, h.metaPaint, CONTENT_WIDTH - 16f, maxLines = 2)
             val rowH = 8f + titleLines.size * 13f + metaLines.size * 12f + 8f
-
             h.ensureSpace(rowH) { drawSessionTableHeader() }
             val c = h.canvas
-            if (idx % 2 == 1) {
-                h.fillPaint.color = h.zebraBg
-                c?.drawRect(MARGIN_X, h.y, PAGE_WIDTH - MARGIN_X, h.y + rowH, h.fillPaint)
-            }
+            if (idx % 2 == 1) { h.fillPaint.color = h.zebraBg; c?.drawRect(MARGIN_X, h.y, PAGE_WIDTH - MARGIN_X, h.y + rowH, h.fillPaint) }
             val baseY = h.y + 17f
-            titleLines.forEachIndexed { lineIdx, line ->
-                c?.drawText(line, MARGIN_X + 8f, baseY + lineIdx * 13f, h.boldBodyPaint)
-            }
+            titleLines.forEachIndexed { lineIdx, line -> c?.drawText(line, MARGIN_X + 8f, baseY + lineIdx * 13f, h.boldBodyPaint) }
             val (stBg, stFg) = h.statusColors(session.status)
             h.drawBadge(session.status, MARGIN_X + 160f, baseY, stBg, stFg, maxWidth = 66f)
             c?.drawText(h.truncate(session.startedAtText, h.metaPaint, 102f), MARGIN_X + 232f, baseY, h.metaPaint)
@@ -156,16 +165,12 @@ internal class ReportPdfSummaryRenderer(private val h: ReportPdfCanvasHelper) {
             h.drawRightAligned("${session.potholeCount}", MARGIN_X + 422f, baseY, h.bodyPaint)
             h.drawRightAligned("${session.crackCount}", MARGIN_X + 468f, baseY, h.bodyPaint)
             h.drawRightAligned("${session.snapshotCount}", PAGE_WIDTH - MARGIN_X - 8f, baseY, h.bodyPaint)
-
             var metaY = baseY + titleLines.size * 13f
-            for (line in metaLines) {
-                c?.drawText(line, MARGIN_X + 8f, metaY, h.metaPaint)
-                metaY += 12f
-            }
+            metaLines.forEach { line -> c?.drawText(line, MARGIN_X + 8f, metaY, h.metaPaint); metaY += 12f }
             c?.drawLine(MARGIN_X, h.y + rowH, PAGE_WIDTH - MARGIN_X, h.y + rowH, h.linePaint)
             h.y += rowH
         }
-        h.y += 18f
+        h.y += 16f
     }
 
     private fun drawSessionTableHeader() {

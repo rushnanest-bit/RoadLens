@@ -9,6 +9,12 @@ import com.roadlens.app.domain.util.SessionDurationFormatter
  * Domain presentation models for fleet road inspection reports.
  * Maintained well below 100 lines per project engineering rules.
  */
+data class ExportDataSnapshot(
+    val sessions: List<ScanSessionEntity>,
+    val events: List<DetectionEventEntity>,
+    val reviewActions: List<com.roadlens.app.data.local.entity.ReviewActionEntity> = emptyList()
+)
+
 data class SessionReportItem(
     val session: ScanSessionEntity,
     val totalHazards: Int,

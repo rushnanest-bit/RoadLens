@@ -77,6 +77,20 @@ object ComposeSemanticsTestHelper {
         return false
     }
 
+    fun waitUntil(
+        timeoutMs: Long = 3000L,
+        pollIntervalMs: Long = 50L,
+        condition: () -> Boolean
+    ): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            waitForIdle()
+            if (condition()) return true
+            Thread.sleep(pollIntervalMs)
+        }
+        return condition()
+    }
+
     fun collectAllSemanticsNodes(useUnmergedTree: Boolean = false): List<SemanticsNode> {
         val roots = mutableListOf<ViewRootForTest>()
         WindowInspector.getGlobalWindowViews().forEach { windowView ->
