@@ -30,7 +30,11 @@ class ReportViewModel(
 
     private val _selectedSession = MutableStateFlow<ScanSessionEntity?>(null)
 
-    val rawSessions: StateFlow<List<ScanSessionEntity>> = repository.getAllSessions()
+    private val loadedSessions: StateFlow<List<ScanSessionEntity>?> = repository.getAllSessions()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val rawSessions: StateFlow<List<ScanSessionEntity>> = loadedSessions
+        .map { it ?: emptyList() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val rawEvents: StateFlow<List<DetectionEventEntity>> = repository.getAllEvents()
@@ -49,24 +53,30 @@ class ReportViewModel(
 
     val selectedSessionDetail: StateFlow<SessionDetailReport?> = combine(
         _selectedSession,
-        rawSessions,
+        loadedSessions,
         rawEvents
     ) { selected, sessions, events ->
         if (selected == null) {
             null
         } else {
-            val latestSession = sessions.firstOrNull { it.sessionId == selected.sessionId } ?: selected
-            val sessionEvents = events.filter { it.sessionId == latestSession.sessionId }
-            SessionDetailReport(latestSession, sessionEvents)
+            val latestSession = if (sessions == null) {
+                selected
+            } else {
+                sessions.firstOrNull { it.sessionId == selected.sessionId }
+            }
+            latestSession?.let { session ->
+                val sessionEvents = events.filter { it.sessionId == session.sessionId }
+                SessionDetailReport.from(session, sessionEvents)
+            }
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val sessionReports: StateFlow<List<SessionReportItem>> = combine(
-        rawSessions,
+        loadedSessions,
         rawEvents
     ) { sessions, events ->
         val eventsBySession = events.groupBy { it.sessionId }
-        sessions.map { session ->
+        (sessions ?: emptyList()).map { session ->
             val sessionEvents = eventsBySession[session.sessionId] ?: emptyList()
             val activeEvents = sessionEvents.filter { it.reviewStatus != "DISMISSED" }
             val potholes = activeEvents.count { it.effectiveClassId == 3 }

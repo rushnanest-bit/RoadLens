@@ -49,4 +49,9 @@ object GeoDistanceHelper {
         if (defectCount < 0 || !distanceM.isFinite() || distanceM < MIN_DENSITY_DISTANCE_M) return null
         return defectCount / (distanceM / 1000f)
     }
+
+    fun formatFindingsPerKm(findingsPerKm: Float?): String {
+        val safeDensity = findingsPerKm?.takeIf { it.isFinite() && it >= 0f } ?: return "N/A"
+        return String.format(Locale.US, "%.1f / km", safeDensity)
+    }
 }
