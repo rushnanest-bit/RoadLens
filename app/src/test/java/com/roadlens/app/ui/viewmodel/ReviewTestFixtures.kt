@@ -32,10 +32,10 @@ internal class FakeReviewSessionDao(
         return sessionsFlow.value.firstOrNull { it.sessionId == sessionId }
     }
     override fun getTotalSessionsCount(): Flow<Int> = sessionsFlow.map { it.size }
-    override suspend fun finishSession(sessionId: String, status: String, endedAt: Long) = Unit
-    override suspend fun finishSessionWithLocation(sessionId: String, status: String, endedAt: Long, stopLocation: String?) = Unit
-    override suspend fun updateSessionStatus(sessionId: String, status: String) = Unit
-    override suspend fun updateSessionTelemetry(sessionId: String, distanceM: Float, validGpsFixCount: Int, totalAnalyzedFrames: Int) = Unit
+    override suspend fun finishSession(sessionId: String, status: String, endedAt: Long) = 1
+    override suspend fun finishSessionWithLocation(sessionId: String, status: String, endedAt: Long, stopLocation: String?) = 1
+    override suspend fun updateSessionStatus(sessionId: String, status: String) = 1
+    override suspend fun updateSessionTelemetry(sessionId: String, distanceM: Float, validGpsFixCount: Int, totalAnalyzedFrames: Int) = 1
     override suspend fun deleteSessionById(sessionId: String) {
         sessionsFlow.value = sessionsFlow.value.filterNot { it.sessionId == sessionId }
     }

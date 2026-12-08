@@ -16,8 +16,8 @@ data class SessionTelemetrySnapshot(
 /**
  * Tracks route distance (Haversine over validated GPS fixes), valid GPS fix count,
  * and analyzed frame count for an active live scan session.
- * Filters stationary GPS jitter (< 1.5 m) and implausible teleport jumps (> 70 m/s).
- * Strictly under 100 lines per project engineering rules.
+ * Filters stationary GPS jitter (< 1.5 m), implausible teleport jumps (> 70 m/s),
+ * and paused-interval movement by clearing the distance baseline across pause/resume.
  */
 internal class SessionTelemetryTracker(
     private val minStepMeters: Double = DEFAULT_MIN_STEP_METERS,
@@ -34,7 +34,9 @@ internal class SessionTelemetryTracker(
     private var lastSampledGpsElapsedNanos: Long? = null
     private var lastSampledLat: Double? = null
     private var lastSampledLon: Double? = null
+    private var isPaused: Boolean = false
 
+    @Synchronized
     fun reset() {
         distanceM = 0.0
         validGpsFixCount = 0
@@ -44,13 +46,28 @@ internal class SessionTelemetryTracker(
         lastSampledGpsElapsedNanos = null
         lastSampledLat = null
         lastSampledLon = null
+        isPaused = false
     }
 
+    @Synchronized
+    fun onPause() {
+        isPaused = true
+        lastFix = null
+    }
+
+    @Synchronized
+    fun onResume() {
+        isPaused = false
+        lastFix = null
+    }
+
+    @Synchronized
     fun recordAnalyzedFrame(): SessionTelemetrySnapshot {
-        totalAnalyzedFrames += 1
+        if (!isPaused) totalAnalyzedFrames += 1
         return snapshot()
     }
 
+    @Synchronized
     fun recordGpsSample(
         latitude: Double?,
         longitude: Double?,
@@ -60,6 +77,7 @@ internal class SessionTelemetryTracker(
         gpsElapsedRealtimeNanos: Long? = null,
         referenceElapsedRealtimeNanos: Long? = null
     ): Boolean {
+        if (isPaused) return false
         val evaluated = GpsQualityHelper.evaluateFix(
             latitude = latitude,
             longitude = longitude,
@@ -97,10 +115,15 @@ internal class SessionTelemetryTracker(
                 abs(fixTime - prev.timestampMs) / 1000.0
             }
             val speedOk = if (dtSec > 0.0) (stepM / dtSec) <= maxSpeedMetersPerSec else stepM <= 50.0
+            val isTimeAdvancing = if (validGpsNanos != null && prev.elapsedNanos != null) {
+                validGpsNanos >= prev.elapsedNanos
+            } else {
+                fixTime >= prev.timestampMs
+            }
             if (stepM.isFinite() && stepM >= minStepMeters && speedOk) {
                 distanceM += stepM
                 lastFix = FixPoint(lat, lon, fixTime, validGpsNanos)
-            } else if (stepM.isFinite() && speedOk && fixTime >= prev.timestampMs) {
+            } else if (stepM.isFinite() && speedOk && isTimeAdvancing) {
                 lastFix = FixPoint(prev.latitude, prev.longitude, fixTime, validGpsNanos ?: prev.elapsedNanos)
             }
         } else {
@@ -109,6 +132,7 @@ internal class SessionTelemetryTracker(
         return true
     }
 
+    @Synchronized
     fun snapshot(): SessionTelemetrySnapshot = SessionTelemetrySnapshot(
         distanceM = distanceM.toFloat(),
         validGpsFixCount = validGpsFixCount,

@@ -53,28 +53,29 @@ open class RoadInspectionRepository(
 
     suspend fun startSession(vehicleLabel: String, routeLabel: String, sourceMode: String, startLocation: String? = null, operatorLabel: String? = null): String {
         val sessionId = UUID.randomUUID().toString()
-        sessionDao.insertSession(
-            ScanSessionEntity(
-                sessionId = sessionId, vehicleLabel = vehicleLabel, routeLabel = routeLabel,
-                startedAt = System.currentTimeMillis(), modelVersion = modelVersion, appVersion = appVersion,
-                sourceMode = sourceMode, startLocation = startLocation, operatorLabel = operatorLabel
-            )
-        )
+        sessionDao.insertSession(ScanSessionEntity(sessionId, vehicleLabel, routeLabel, System.currentTimeMillis(), modelVersion = modelVersion, appVersion = appVersion, sourceMode = sourceMode, startLocation = startLocation, operatorLabel = operatorLabel))
         return sessionId
     }
 
-    suspend fun updateSessionTelemetry(sessionId: String, distanceM: Float, validGpsFixCount: Int, totalAnalyzedFrames: Int) =
+    suspend fun updateSessionTelemetry(sessionId: String, distanceM: Float, validGpsFixCount: Int, totalAnalyzedFrames: Int): Int =
         sessionDao.updateSessionTelemetry(sessionId, distanceM, validGpsFixCount, totalAnalyzedFrames)
 
-    suspend fun finishSession(sessionId: String, stopLocation: String? = null) {
-        if (stopLocation != null) {
-            sessionDao.finishSessionWithLocation(sessionId, status = "COMPLETED", endedAt = System.currentTimeMillis(), stopLocation = stopLocation)
-        } else {
-            sessionDao.finishSession(sessionId, status = "COMPLETED", endedAt = System.currentTimeMillis())
+    suspend fun finishSession(sessionId: String, stopLocation: String? = null): Int {
+        val endedAt = System.currentTimeMillis()
+        return if (stopLocation != null) sessionDao.finishSessionWithLocation(sessionId, "COMPLETED", endedAt, stopLocation)
+        else sessionDao.finishSession(sessionId, "COMPLETED", endedAt)
+    }
+
+    suspend fun finishSessionWithTelemetry(sessionId: String, distanceM: Float, validGpsFixCount: Int, totalAnalyzedFrames: Int, stopLocation: String? = null) {
+        runInTransaction {
+            if (sessionDao.updateSessionTelemetry(sessionId, distanceM, validGpsFixCount, totalAnalyzedFrames) <= 0) {
+                throw IllegalStateException("Final telemetry write failed or rejected for $sessionId")
+            }
+            if (finishSession(sessionId, stopLocation) <= 0) throw IllegalStateException("Session completion failed or rejected for $sessionId")
         }
     }
 
-    suspend fun updateSessionStatus(sessionId: String, status: String) = sessionDao.updateSessionStatus(sessionId, status)
+    suspend fun updateSessionStatus(sessionId: String, status: String): Int = sessionDao.updateSessionStatus(sessionId, status)
 
     suspend fun recordDetections(
         sessionId: String,

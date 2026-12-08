@@ -31,21 +31,27 @@ interface ScanSessionDao {
     fun getTotalSessionsCount(): Flow<Int>
 
     @Query("UPDATE scan_sessions SET status = :status, endedAt = :endedAt WHERE sessionId = :sessionId")
-    suspend fun finishSession(sessionId: String, status: String, endedAt: Long)
+    suspend fun finishSession(sessionId: String, status: String, endedAt: Long): Int
 
     @Query("UPDATE scan_sessions SET status = :status, endedAt = :endedAt, stopLocation = :stopLocation WHERE sessionId = :sessionId")
-    suspend fun finishSessionWithLocation(sessionId: String, status: String, endedAt: Long, stopLocation: String?)
+    suspend fun finishSessionWithLocation(sessionId: String, status: String, endedAt: Long, stopLocation: String?): Int
 
-    @Query("UPDATE scan_sessions SET status = :status WHERE sessionId = :sessionId")
-    suspend fun updateSessionStatus(sessionId: String, status: String)
+    @Query("UPDATE scan_sessions SET status = :status WHERE sessionId = :sessionId AND status != 'COMPLETED'")
+    suspend fun updateSessionStatus(sessionId: String, status: String): Int
 
-    @Query("UPDATE scan_sessions SET distanceM = :distanceM, validGpsFixCount = :validGpsFixCount, totalAnalyzedFrames = :totalAnalyzedFrames WHERE sessionId = :sessionId")
+    @Query(
+        "UPDATE scan_sessions SET distanceM = :distanceM, validGpsFixCount = :validGpsFixCount, totalAnalyzedFrames = :totalAnalyzedFrames " +
+            "WHERE sessionId = :sessionId AND status != 'COMPLETED' " +
+            "AND (totalAnalyzedFrames < :totalAnalyzedFrames " +
+            "OR (totalAnalyzedFrames = :totalAnalyzedFrames AND (validGpsFixCount < :validGpsFixCount " +
+            "OR (validGpsFixCount = :validGpsFixCount AND distanceM <= :distanceM))))"
+    )
     suspend fun updateSessionTelemetry(
         sessionId: String,
         distanceM: Float,
         validGpsFixCount: Int,
         totalAnalyzedFrames: Int
-    )
+    ): Int
 
     @Query("DELETE FROM scan_sessions WHERE sessionId = :sessionId")
     suspend fun deleteSessionById(sessionId: String)

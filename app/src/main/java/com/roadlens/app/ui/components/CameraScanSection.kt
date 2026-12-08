@@ -83,7 +83,7 @@ private fun CameraScanSectionContent(
         val loc = location ?: return@LaunchedEffect
         if (cameraState.isScanning && !cameraState.isPaused) {
             viewModel.recordLiveLocation(
-                loc.latitude, loc.longitude, loc.accuracy, loc.time,
+                loc.latitude, loc.longitude, if (loc.hasAccuracy()) loc.accuracy else null, loc.time,
                 gpsElapsedRealtimeNanos = loc.elapsedRealtimeNanos,
                 referenceElapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
             )

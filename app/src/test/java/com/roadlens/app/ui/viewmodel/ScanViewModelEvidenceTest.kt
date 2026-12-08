@@ -50,13 +50,14 @@ class ScanViewModelEvidenceTest {
         override fun getAllSessions(): Flow<List<ScanSessionEntity>> = flow
         override suspend fun getSessionById(sessionId: String) = flow.value.firstOrNull { it.sessionId == sessionId }
         override fun getTotalSessionsCount(): Flow<Int> = MutableStateFlow(flow.value.size)
-        override suspend fun finishSession(sessionId: String, status: String, endedAt: Long) = Unit
-        override suspend fun finishSessionWithLocation(sessionId: String, status: String, endedAt: Long, stopLocation: String?) = Unit
-        override suspend fun updateSessionStatus(sessionId: String, status: String) = Unit
-        override suspend fun updateSessionTelemetry(sessionId: String, distanceM: Float, validGpsFixCount: Int, totalAnalyzedFrames: Int) {
+        override suspend fun finishSession(sessionId: String, status: String, endedAt: Long) = 1
+        override suspend fun finishSessionWithLocation(sessionId: String, status: String, endedAt: Long, stopLocation: String?) = 1
+        override suspend fun updateSessionStatus(sessionId: String, status: String) = 1
+        override suspend fun updateSessionTelemetry(sessionId: String, distanceM: Float, validGpsFixCount: Int, totalAnalyzedFrames: Int): Int {
             flow.value = flow.value.map {
                 if (it.sessionId == sessionId) it.copy(distanceM = distanceM, validGpsFixCount = validGpsFixCount, totalAnalyzedFrames = totalAnalyzedFrames) else it
             }
+            return 1
         }
         override suspend fun deleteSessionById(sessionId: String) = Unit
     }

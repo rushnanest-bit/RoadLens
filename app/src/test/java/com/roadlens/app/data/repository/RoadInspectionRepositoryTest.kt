@@ -34,21 +34,25 @@ class RoadInspectionRepositoryTest {
         override suspend fun getSessionById(sessionId: String): ScanSessionEntity? =
             sessions.firstOrNull { it.sessionId == sessionId }
         override fun getTotalSessionsCount(): Flow<Int> = kotlinx.coroutines.flow.flow { emit(sessions.size) }
-        override suspend fun finishSession(sessionId: String, status: String, endedAt: Long) {
+        override suspend fun finishSession(sessionId: String, status: String, endedAt: Long): Int {
             val idx = sessions.indexOfFirst { it.sessionId == sessionId }
-            if (idx >= 0) sessions[idx] = sessions[idx].copy(status = status, endedAt = endedAt)
+            if (idx >= 0) { sessions[idx] = sessions[idx].copy(status = status, endedAt = endedAt); return 1 }
+            return 0
         }
-        override suspend fun finishSessionWithLocation(sessionId: String, status: String, endedAt: Long, stopLocation: String?) {
+        override suspend fun finishSessionWithLocation(sessionId: String, status: String, endedAt: Long, stopLocation: String?): Int {
             val idx = sessions.indexOfFirst { it.sessionId == sessionId }
-            if (idx >= 0) sessions[idx] = sessions[idx].copy(status = status, endedAt = endedAt, stopLocation = stopLocation)
+            if (idx >= 0) { sessions[idx] = sessions[idx].copy(status = status, endedAt = endedAt, stopLocation = stopLocation); return 1 }
+            return 0
         }
-        override suspend fun updateSessionStatus(sessionId: String, status: String) {
+        override suspend fun updateSessionStatus(sessionId: String, status: String): Int {
             val idx = sessions.indexOfFirst { it.sessionId == sessionId }
-            if (idx >= 0) sessions[idx] = sessions[idx].copy(status = status)
+            if (idx >= 0) { sessions[idx] = sessions[idx].copy(status = status); return 1 }
+            return 0
         }
-        override suspend fun updateSessionTelemetry(sessionId: String, distanceM: Float, validGpsFixCount: Int, totalAnalyzedFrames: Int) {
+        override suspend fun updateSessionTelemetry(sessionId: String, distanceM: Float, validGpsFixCount: Int, totalAnalyzedFrames: Int): Int {
             val idx = sessions.indexOfFirst { it.sessionId == sessionId }
-            if (idx >= 0) sessions[idx] = sessions[idx].copy(distanceM = distanceM, validGpsFixCount = validGpsFixCount, totalAnalyzedFrames = totalAnalyzedFrames)
+            if (idx >= 0) { sessions[idx] = sessions[idx].copy(distanceM = distanceM, validGpsFixCount = validGpsFixCount, totalAnalyzedFrames = totalAnalyzedFrames); return 1 }
+            return 0
         }
         override suspend fun deleteSessionById(sessionId: String) {
             sessions.removeAll { it.sessionId == sessionId }
