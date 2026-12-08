@@ -44,6 +44,7 @@ class ReportViewModelExportTest {
         override suspend fun finishSession(sessionId: String, status: String, endedAt: Long) = Unit
         override suspend fun finishSessionWithLocation(sessionId: String, status: String, endedAt: Long, stopLocation: String?) = Unit
         override suspend fun updateSessionStatus(sessionId: String, status: String) = Unit
+        override suspend fun updateSessionTelemetry(sessionId: String, distanceM: Float, validGpsFixCount: Int, totalAnalyzedFrames: Int) = Unit
         override suspend fun deleteSessionById(sessionId: String) = Unit
     }
 
@@ -71,6 +72,10 @@ class ReportViewModelExportTest {
         ) = Unit
         override suspend fun updateSeverity(eventId: Long, severity: String?, reviewedAt: Long) = Unit
         override suspend fun deleteEventById(eventId: Long) = Unit
+        override suspend fun getAllEventsOnce(): List<DetectionEventEntity> = events
+        override suspend fun getEventsForClusterOnce(clusterId: Long): List<DetectionEventEntity> = events.filter { it.clusterId == clusterId }
+        override suspend fun updateClusterAssignment(eventId: Long, clusterId: Long?, observationCount: Int) = Unit
+        override suspend fun reassignClusterEvents(oldClusterId: Long, newClusterId: Long?, observationCount: Int) = Unit
     }
 
     private class FakeReviewActionDao(private val actions: List<ReviewActionEntity>) : ReviewActionDao {

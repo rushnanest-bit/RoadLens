@@ -254,4 +254,59 @@ class CanvasAndCameraComposeTest {
         ComposeSemanticsTestHelper.waitForIdle()
         assertTrue(drew)
     }
+
+    @Test
+    fun testCaptureAndAnalyzeCameraFrame_capturesGpsBeforeInferenceAndPreservesDimensionsAndEvidence() {
+        var currentLocation: android.location.Location? = android.location.Location("gps").apply {
+            latitude = 12.9716
+            longitude = 77.5946
+            accuracy = 6f
+            time = 9_500L
+        }
+        val frameEntryTime = 10_000L
+        val sampleDetections = listOf(RoadDetection(3, "Pothole", 0.92f, 10f, 10f, 30f, 30f, 40, 80))
+        val mutatingDetector = object : RoadDefectDetector {
+            override fun isModelLoaded(): Boolean = true
+            override fun detect(bitmap: Bitmap): DetectionResult = DetectionResult(bitmap, sampleDetections)
+            override fun detectOnly(bitmap: Bitmap): List<RoadDetection> {
+                // Mutate and replace LocationTracker value mid-inference
+                currentLocation?.latitude = 99.0
+                currentLocation = android.location.Location("gps").apply {
+                    latitude = 13.0500
+                    longitude = 77.7200
+                    accuracy = 4f
+                    time = 12_000L
+                }
+                return sampleDetections
+            }
+            override fun close() {}
+        }
+
+        val raw90 = createBitmap(80, 40)
+        val analysis = captureAndAnalyzeCameraFrame(
+            rawBitmapProvider = { raw90 },
+            rotationDegrees = 90,
+            detector = mutatingDetector,
+            captureSnapshot = true
+        ) {
+            com.roadlens.app.domain.util.GpsQualityHelper.captureFrameSnapshot(currentLocation, frameEntryTime)
+        }
+
+        assertNotNull(analysis)
+        assertTrue(raw90.isRecycled)
+        assertEquals(40, analysis!!.imageWidth)
+        assertEquals(80, analysis.imageHeight)
+        assertNotNull(analysis.snapshotBitmap)
+        assertEquals(40, analysis.snapshotBitmap!!.width)
+        assertEquals(80, analysis.snapshotBitmap!!.height)
+        analysis.snapshotBitmap!!.recycle()
+
+        val snap = analysis.gpsSnapshot
+        assertNotNull(snap)
+        assertEquals("GPS", snap!!.locationSource)
+        assertEquals(12.9716, snap.latitude!!, 0.00001)
+        assertEquals(77.5946, snap.longitude!!, 0.00001)
+        assertEquals(9_500L, snap.gpsTimestampMs)
+        assertEquals(frameEntryTime, snap.frameEntryTimestampMs)
+    }
 }

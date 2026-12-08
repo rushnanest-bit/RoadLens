@@ -3,6 +3,8 @@ package com.roadlens.app.ui.components
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Paint
+import android.location.Location
+import android.os.SystemClock
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -26,7 +28,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.common.util.concurrent.ListenableFuture
 import com.roadlens.app.ai.RoadDefectDetector
+import com.roadlens.app.domain.model.FrameGpsSnapshot
 import com.roadlens.app.domain.model.RoadDetection
+import com.roadlens.app.domain.util.GpsQualityHelper
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 
@@ -42,7 +46,8 @@ fun CameraXLiveScannerView(
     modifier: Modifier = Modifier,
     onFrameAnalyzed: (detections: List<RoadDetection>, timestampMs: Long) -> Unit = { _, _ -> },
     onCameraError: (Throwable) -> Unit = {},
-    onFrameCaptured: ((detections: List<RoadDetection>, timestampMs: Long, frameBitmap: Bitmap?) -> Unit)? = null,
+    locationProvider: () -> Location? = { null },
+    onFrameCaptured: ((detections: List<RoadDetection>, timestampMs: Long, frameBitmap: Bitmap?, gpsSnapshot: FrameGpsSnapshot?) -> Unit)? = null,
     cameraProviderFutureProvider: (Context) -> ListenableFuture<ProcessCameraProvider> = {
         ProcessCameraProvider.getInstance(it)
     }
@@ -56,6 +61,7 @@ fun CameraXLiveScannerView(
 
     val currentIsActive by rememberUpdatedState(isScanningActive)
     val currentOnFrameAnalyzed by rememberUpdatedState(onFrameAnalyzed)
+    val currentLocationProvider by rememberUpdatedState(locationProvider)
     val currentOnFrameCaptured by rememberUpdatedState(onFrameCaptured)
     val currentOnCameraError by rememberUpdatedState(onCameraError)
 
@@ -92,13 +98,30 @@ fun CameraXLiveScannerView(
                             .build()
 
                         imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
-                            val now = System.currentTimeMillis()
-                            if (shouldAnalyzeCameraFrame(currentIsActive, now, lastAnalyzedTime)) {
-                                lastAnalyzedTime = now
-                                val rotation = imageProxy.imageInfo.rotationDegrees
-                                val rawBitmap = runCatching { imageProxy.toBitmap() }.getOrNull()
-                                val analysis = analyzeCameraFrameWithSnapshot(rawBitmap, rotation, detector, currentOnFrameCaptured != null)
-                                if (analysis != null) {
+                            val frameEntryTimeMs = System.currentTimeMillis()
+                            val frameEntryElapsedNanos = SystemClock.elapsedRealtimeNanos()
+                            processImageProxyWithCloser(
+                                isScanningActive = currentIsActive,
+                                nowMs = frameEntryTimeMs,
+                                lastAnalyzedMs = lastAnalyzedTime,
+                                onUpdateLastAnalyzedMs = { lastAnalyzedTime = it },
+                                closeImage = { imageProxy.close() },
+                                analyze = {
+                                    val rotation = imageProxy.imageInfo.rotationDegrees
+                                    captureAndAnalyzeCameraFrame(
+                                        rawBitmapProvider = { runCatching { imageProxy.toBitmap() }.getOrNull() },
+                                        rotationDegrees = rotation,
+                                        detector = detector,
+                                        captureSnapshot = currentOnFrameCaptured != null
+                                    ) {
+                                        GpsQualityHelper.captureFrameSnapshot(
+                                            currentLocationProvider(),
+                                            frameEntryTimeMs,
+                                            frameEntryElapsedNanos
+                                        )
+                                    }
+                                },
+                                onAnalysisReady = { analysis ->
                                     ContextCompat.getMainExecutor(ctx).execute {
                                         if (!currentIsActive) {
                                             analysis.snapshotBitmap?.let { if (!it.isRecycled) it.recycle() }
@@ -107,16 +130,16 @@ fun CameraXLiveScannerView(
                                         analyzedImageSize = analysis.imageWidth to analysis.imageHeight
                                         currentDetections = analysis.detections
                                         val capturedCallback = currentOnFrameCaptured
+                                        val frameTs = analysis.gpsSnapshot?.frameEntryTimestampMs ?: frameEntryTimeMs
                                         if (capturedCallback != null) {
-                                            capturedCallback(analysis.detections, now, analysis.snapshotBitmap)
+                                            capturedCallback(analysis.detections, frameTs, analysis.snapshotBitmap, analysis.gpsSnapshot)
                                         } else {
                                             analysis.snapshotBitmap?.let { if (!it.isRecycled) it.recycle() }
-                                            currentOnFrameAnalyzed(analysis.detections, now)
+                                            currentOnFrameAnalyzed(analysis.detections, frameTs)
                                         }
                                     }
                                 }
-                            }
-                            imageProxy.close()
+                            )
                         }
 
                         runCatching {

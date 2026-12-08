@@ -14,6 +14,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.roadlens.app.data.local.entity.ScanSessionEntity
+import com.roadlens.app.domain.util.GeoDistanceHelper
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -117,6 +118,13 @@ private fun LastScanDetailsCard(
             Spacer(Modifier.height(8.dp))
             val route = "${session.startLocation ?: "Origin"} → ${session.stopLocation ?: "In progress"}"
             Text(route, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF374151))
+            if (session.distanceM > 0f || session.totalAnalyzedFrames > 0) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Distance: ${GeoDistanceHelper.formatDistance(session.distanceM)} • ${session.totalAnalyzedFrames} frames",
+                    fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF0EA5A4)
+                )
+            }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 ScanStatChip("Total Defects", hazards.toString(), Color(0xFF0B1F3A), Modifier.weight(1f))

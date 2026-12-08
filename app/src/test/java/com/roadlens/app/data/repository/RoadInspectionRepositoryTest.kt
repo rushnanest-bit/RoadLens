@@ -46,6 +46,10 @@ class RoadInspectionRepositoryTest {
             val idx = sessions.indexOfFirst { it.sessionId == sessionId }
             if (idx >= 0) sessions[idx] = sessions[idx].copy(status = status)
         }
+        override suspend fun updateSessionTelemetry(sessionId: String, distanceM: Float, validGpsFixCount: Int, totalAnalyzedFrames: Int) {
+            val idx = sessions.indexOfFirst { it.sessionId == sessionId }
+            if (idx >= 0) sessions[idx] = sessions[idx].copy(distanceM = distanceM, validGpsFixCount = validGpsFixCount, totalAnalyzedFrames = totalAnalyzedFrames)
+        }
         override suspend fun deleteSessionById(sessionId: String) {
             sessions.removeAll { it.sessionId == sessionId }
         }
@@ -110,6 +114,15 @@ class RoadInspectionRepositoryTest {
         }
         override suspend fun deleteEventById(eventId: Long) {
             events.removeAll { it.eventId == eventId }
+        }
+        override suspend fun getAllEventsOnce(): List<DetectionEventEntity> = events.toList()
+        override suspend fun getEventsForClusterOnce(clusterId: Long): List<DetectionEventEntity> = events.filter { it.clusterId == clusterId }
+        override suspend fun updateClusterAssignment(eventId: Long, clusterId: Long?, observationCount: Int) {
+            val idx = events.indexOfFirst { it.eventId == eventId }
+            if (idx >= 0) events[idx] = events[idx].copy(clusterId = clusterId, observationCount = observationCount)
+        }
+        override suspend fun reassignClusterEvents(oldClusterId: Long, newClusterId: Long?, observationCount: Int) {
+            events.replaceAll { if (it.clusterId == oldClusterId) it.copy(clusterId = newClusterId, observationCount = observationCount) else it }
         }
     }
 
@@ -254,5 +267,17 @@ class RoadInspectionRepositoryTest {
     @Test(expected = IllegalStateException::class)
     fun constructor_withoutDatabaseOrDaos_throwsIllegalStateException() {
         RoadInspectionRepository(null, null, null)
+    }
+
+    @Test
+    fun updateSessionTelemetry_persistsDistanceValidFixesAndAnalyzedFrames() = runBlocking {
+        val sid = repository.startSession("TRUCK-8", "NH-75", "CAMERA", "Depot", "Op-1")
+        repository.updateSessionTelemetry(sid, distanceM = 1245.5f, validGpsFixCount = 42, totalAnalyzedFrames = 120)
+
+        val saved = fakeSessionDao.getSessionById(sid)!!
+        assertEquals("Op-1", saved.operatorLabel)
+        assertEquals(1245.5f, saved.distanceM, 0.01f)
+        assertEquals(42, saved.validGpsFixCount)
+        assertEquals(120, saved.totalAnalyzedFrames)
     }
 }

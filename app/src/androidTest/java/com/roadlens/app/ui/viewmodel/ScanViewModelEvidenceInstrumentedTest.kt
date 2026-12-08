@@ -217,6 +217,10 @@ class ScanViewModelEvidenceInstrumentedTest {
             ) = Unit
             override suspend fun updateSeverity(eventId: Long, severity: String?, reviewedAt: Long) = Unit
             override suspend fun deleteEventById(eventId: Long) = Unit
+            override suspend fun getAllEventsOnce(): List<DetectionEventEntity> = emptyList()
+            override suspend fun getEventsForClusterOnce(clusterId: Long): List<DetectionEventEntity> = emptyList()
+            override suspend fun updateClusterAssignment(eventId: Long, clusterId: Long?, observationCount: Int) = Unit
+            override suspend fun reassignClusterEvents(oldClusterId: Long, newClusterId: Long?, observationCount: Int) = Unit
         }
         val repo = RoadInspectionRepository(injectedSessionDao = db.scanSessionDao(), injectedEventDao = failingEventDao, evidenceStorage = storage)
         val coordinator = LiveEvidenceCoordinator(repo, storage)
@@ -273,6 +277,10 @@ class ScanViewModelEvidenceInstrumentedTest {
             ) = Unit
             override suspend fun updateSeverity(eventId: Long, severity: String?, reviewedAt: Long) = Unit
             override suspend fun deleteEventById(eventId: Long) = Unit
+            override suspend fun getAllEventsOnce(): List<DetectionEventEntity> = emptyList()
+            override suspend fun getEventsForClusterOnce(clusterId: Long): List<DetectionEventEntity> = emptyList()
+            override suspend fun updateClusterAssignment(eventId: Long, clusterId: Long?, observationCount: Int) = Unit
+            override suspend fun reassignClusterEvents(oldClusterId: Long, newClusterId: Long?, observationCount: Int) = Unit
         }
         val repo = RoadInspectionRepository(injectedSessionDao = db.scanSessionDao(), injectedEventDao = blockingEventDao, evidenceStorage = storage)
         val coordinator = LiveEvidenceCoordinator(repo, storage)
@@ -308,5 +316,45 @@ class ScanViewModelEvidenceInstrumentedTest {
         assertEquals(1, recycleCount)
         assertTrue(frame.isRecycled)
         assertTrue(File(rootDir, "sess-cancel-coord").listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun frameEntryGpsSnapshot_persistsOriginalLocationAndEvidenceAfterLaterGpsChange() = runBlocking {
+        val storage = LocalEvidenceStorage(rootDir = rootDir, ioDispatcher = Dispatchers.IO)
+        val repo = RoadInspectionRepository(db, evidenceStorage = storage)
+        val vm = createTrackedViewModel(repo, storage)
+
+        vm.startCameraScan("KA-77-ZZ-0001", "Gate")
+        val sid = awaitActiveSessionId(vm)
+
+        val loc = android.location.Location("gps").apply {
+            latitude = 12.9716
+            longitude = 77.5946
+            accuracy = 7f
+            time = 4_800L
+        }
+        val frameEntryTs = 5_000L
+        val snapshot = com.roadlens.app.domain.util.GpsQualityHelper.captureFrameSnapshot(loc, frameEntryTs)
+        // Mutate original Location object after snapshot capture
+        loc.latitude = 13.5000
+        loc.longitude = 78.5000
+        loc.time = 8_000L
+
+        val frame = createBitmap(64, 48)
+        vm.processCameraFrame(listOf(pothole(), crack()), frameEntryTs, frameBitmap = frame, gpsSnapshot = snapshot)
+
+        val events = awaitEvents(sid, 2)
+        repeat(40) { if (!frame.isRecycled) delay(25) }
+
+        assertTrue(frame.isRecycled)
+        assertEquals(2, events.size)
+        events.forEach { ev ->
+            assertEquals("GPS", ev.locationSource)
+            assertEquals(12.9716, ev.latitude!!, 0.00001)
+            assertEquals(77.5946, ev.longitude!!, 0.00001)
+            assertEquals(frameEntryTs, ev.capturedAt)
+            assertNotNull(ev.evidencePath)
+            assertTrue(File(ev.evidencePath!!).exists())
+        }
     }
 }

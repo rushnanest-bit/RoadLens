@@ -43,7 +43,13 @@ class LocationTracker(context: Context) {
 
     private fun updateIfNewer(candidate: Location) {
         val existing = _currentLocation.value
-        if (existing == null || candidate.time >= existing.time) {
+        val isNewer = when {
+            existing == null -> true
+            candidate.elapsedRealtimeNanos > 0L && existing.elapsedRealtimeNanos > 0L ->
+                candidate.elapsedRealtimeNanos >= existing.elapsedRealtimeNanos
+            else -> candidate.time >= existing.time
+        }
+        if (isNewer) {
             _currentLocation.value = candidate
         }
     }

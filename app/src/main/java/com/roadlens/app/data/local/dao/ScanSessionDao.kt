@@ -39,6 +39,14 @@ interface ScanSessionDao {
     @Query("UPDATE scan_sessions SET status = :status WHERE sessionId = :sessionId")
     suspend fun updateSessionStatus(sessionId: String, status: String)
 
+    @Query("UPDATE scan_sessions SET distanceM = :distanceM, validGpsFixCount = :validGpsFixCount, totalAnalyzedFrames = :totalAnalyzedFrames WHERE sessionId = :sessionId")
+    suspend fun updateSessionTelemetry(
+        sessionId: String,
+        distanceM: Float,
+        validGpsFixCount: Int,
+        totalAnalyzedFrames: Int
+    )
+
     @Query("DELETE FROM scan_sessions WHERE sessionId = :sessionId")
     suspend fun deleteSessionById(sessionId: String)
 }

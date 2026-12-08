@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.roadlens.app.domain.model.SessionReportItem
+import com.roadlens.app.domain.util.GeoDistanceHelper
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -73,6 +74,14 @@ internal fun ReportSessionCard(item: SessionReportItem, onClick: () -> Unit, onE
             }
             Spacer(Modifier.height(4.dp))
             Text("$start → $stop", fontSize = 12.sp, color = Color(0xFF4B5563))
+            if (item.session.distanceM > 0f || item.session.totalAnalyzedFrames > 0) {
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    "Distance: ${GeoDistanceHelper.formatDistance(item.session.distanceM)} • ${item.session.totalAnalyzedFrames} frames",
+                    fontSize = 11.sp,
+                    color = Color(0xFF6B7280)
+                )
+            }
             Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(timeFormat.format(Date(item.session.startedAt)), fontSize = 11.sp, color = Color(0xFF9CA3AF))

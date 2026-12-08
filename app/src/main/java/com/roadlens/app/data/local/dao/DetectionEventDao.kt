@@ -77,4 +77,16 @@ interface DetectionEventDao {
 
     @Query("DELETE FROM detection_events WHERE eventId = :eventId")
     suspend fun deleteEventById(eventId: Long)
+
+    @Query("SELECT * FROM detection_events ORDER BY capturedAt ASC, eventId ASC")
+    suspend fun getAllEventsOnce(): List<DetectionEventEntity>
+
+    @Query("SELECT * FROM detection_events WHERE clusterId = :clusterId ORDER BY capturedAt ASC, eventId ASC")
+    suspend fun getEventsForClusterOnce(clusterId: Long): List<DetectionEventEntity>
+
+    @Query("UPDATE detection_events SET clusterId = :clusterId, observationCount = :observationCount WHERE eventId = :eventId")
+    suspend fun updateClusterAssignment(eventId: Long, clusterId: Long?, observationCount: Int)
+
+    @Query("UPDATE detection_events SET clusterId = :newClusterId, observationCount = :observationCount WHERE clusterId = :oldClusterId")
+    suspend fun reassignClusterEvents(oldClusterId: Long, newClusterId: Long?, observationCount: Int)
 }
