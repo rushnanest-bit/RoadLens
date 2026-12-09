@@ -23,7 +23,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.roadlens.app.data.location.LocationTracker
 import com.roadlens.app.domain.util.effectiveClassId
 import com.roadlens.app.domain.util.effectiveClassName
-import com.roadlens.app.ui.components.HazardDetailCard
+import com.roadlens.app.ui.components.EvidenceViewerDialog
 import com.roadlens.app.ui.components.MapTopFilterBar
 import com.roadlens.app.ui.viewmodel.MapViewModel
 import kotlinx.coroutines.launch
@@ -52,6 +52,7 @@ fun HazardMapScreen(
     val statusFilter by viewModel.statusFilter.collectAsState()
     val hazards by viewModel.hazards.collectAsState()
     val selectedHazard by viewModel.selectedHazard.collectAsState()
+    val selectedRelatedEvents by viewModel.selectedRelatedEvents.collectAsState()
 
     val locationTracker = remember { LocationTracker(context) }
     val userLocation by locationTracker.currentLocation.collectAsState()
@@ -177,17 +178,16 @@ fun HazardMapScreen(
             shape = CircleShape,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = if (selectedHazard != null) 280.dp else 20.dp)
+                .padding(end = 16.dp, bottom = 20.dp)
         ) {
             Text("⌖", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
         }
 
         selectedHazard?.let { hazard ->
-            HazardDetailCard(
-                hazard = hazard,
+            EvidenceViewerDialog(
+                event = hazard,
                 onDismiss = { viewModel.selectHazard(null) },
-                onUpdateReview = { status -> viewModel.updateReview(hazard.eventId, status) },
-                modifier = Modifier.align(Alignment.BottomCenter)
+                relatedEvents = selectedRelatedEvents
             )
         }
     }

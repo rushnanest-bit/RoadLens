@@ -36,6 +36,9 @@ class MapViewModel(
     private val _selectedHazard = MutableStateFlow<DetectionEventEntity?>(null)
     val selectedHazard: StateFlow<DetectionEventEntity?> = _selectedHazard.asStateFlow()
 
+    private val _selectedRelatedEvents = MutableStateFlow<List<DetectionEventEntity>>(emptyList())
+    val selectedRelatedEvents: StateFlow<List<DetectionEventEntity>> = _selectedRelatedEvents.asStateFlow()
+
     private var latestEvents: List<DetectionEventEntity> = emptyList()
     private val pendingOptimisticStatuses = mutableMapOf<Long, String>()
 
@@ -50,6 +53,7 @@ class MapViewModel(
                         if (optimisticStatus != null) latest.copy(reviewStatus = optimisticStatus) else latest
                     }
                 }
+                _selectedRelatedEvents.value = computeRelatedEvents(_selectedHazard.value, allEvents)
             }
         }
     }
@@ -94,10 +98,28 @@ class MapViewModel(
     }
 
     fun selectHazard(hazard: DetectionEventEntity?) {
-        _selectedHazard.value = hazard?.let { target ->
+        val resolved = hazard?.let { target ->
             val latest = latestEvents.firstOrNull { it.eventId == target.eventId } ?: target
             val optimisticStatus = pendingOptimisticStatuses[target.eventId]
             if (optimisticStatus != null) latest.copy(reviewStatus = optimisticStatus) else latest
+        }
+        _selectedHazard.value = resolved
+        _selectedRelatedEvents.value = computeRelatedEvents(resolved, latestEvents)
+    }
+
+    private fun computeRelatedEvents(
+        selected: DetectionEventEntity?,
+        allEvents: List<DetectionEventEntity>
+    ): List<DetectionEventEntity> {
+        if (selected == null) return emptyList()
+        val orig = selected.originalEvidencePath?.takeIf { it.isNotBlank() }
+        val ann = selected.evidencePath?.takeIf { it.isNotBlank() }
+        if (orig == null && ann == null) return emptyList()
+        return allEvents.filter { other ->
+            other.eventId != selected.eventId &&
+                other.sessionId == selected.sessionId &&
+                ((orig != null && other.originalEvidencePath == orig) ||
+                    (ann != null && other.evidencePath == ann))
         }
     }
 
