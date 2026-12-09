@@ -1,7 +1,9 @@
 package com.roadlens.app.ui.components
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -10,6 +12,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.roadlens.app.ui.theme.BrandNavy
+import com.roadlens.app.ui.theme.BrandTeal
+import com.roadlens.app.ui.theme.SlateDark
+import com.roadlens.app.ui.theme.SlateMuted
 
 /**
  * Dialog prompting for vehicle registration and start location before initiating live scan.
@@ -28,7 +34,19 @@ fun StartScanDialog(
     var operatorInput by remember { mutableStateOf("") }
     var isError by remember { mutableStateOf(false) }
 
-    val brandNavy = Color(0xFF0B1F3A)
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = SlateDark,
+        unfocusedTextColor = SlateDark,
+        focusedContainerColor = Color.White,
+        unfocusedContainerColor = Color.White,
+        focusedBorderColor = BrandTeal,
+        unfocusedBorderColor = Color(0xFFCBD5E1),
+        focusedLabelColor = BrandTeal,
+        unfocusedLabelColor = SlateMuted,
+        focusedPlaceholderColor = SlateMuted,
+        unfocusedPlaceholderColor = SlateMuted,
+        cursorColor = BrandTeal
+    )
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -36,10 +54,10 @@ fun StartScanDialog(
             color = Color.White,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
         ) {
-            Column(modifier = Modifier.padding(22.dp)) {
-                Text("Start Live Fleet Scan", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = brandNavy)
+            Column(modifier = Modifier.padding(22.dp).verticalScroll(rememberScrollState())) {
+                Text("Start Live Fleet Scan", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = BrandNavy)
                 Spacer(Modifier.height(6.dp))
-                Text("Enter vehicle and route details to track this inspection session.", fontSize = 13.sp, color = Color(0xFF6B7280))
+                Text("Enter vehicle and route details to track this inspection session.", fontSize = 13.sp, color = SlateMuted)
 
                 Spacer(Modifier.height(14.dp))
                 OutlinedTextField(
@@ -48,6 +66,7 @@ fun StartScanDialog(
                     label = { Text("Vehicle Registration") },
                     placeholder = { Text("KA-01-AB-1234") },
                     singleLine = true,
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -58,6 +77,7 @@ fun StartScanDialog(
                     label = { Text("Start Location Name") },
                     placeholder = { Text("Depot North / MG Road") },
                     singleLine = true,
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -68,6 +88,7 @@ fun StartScanDialog(
                     label = { Text("Route Name (Optional)") },
                     placeholder = { Text("NH-44 Northbound") },
                     singleLine = true,
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -78,6 +99,7 @@ fun StartScanDialog(
                     label = { Text("Operator Name (Optional)") },
                     placeholder = { Text("Driver / Technician") },
                     singleLine = true,
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -89,7 +111,7 @@ fun StartScanDialog(
                 Spacer(Modifier.height(18.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss) {
-                        Text("Cancel", color = Color(0xFF6B7280), fontWeight = FontWeight.SemiBold)
+                        Text("Cancel", color = SlateMuted, fontWeight = FontWeight.SemiBold)
                     }
                     Spacer(Modifier.width(8.dp))
                     Button(
@@ -104,7 +126,7 @@ fun StartScanDialog(
                                 onConfirm(cleanVeh, cleanLoc)
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = brandNavy),
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandNavy),
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Text("Start Scan", color = Color.White, fontWeight = FontWeight.Bold)
