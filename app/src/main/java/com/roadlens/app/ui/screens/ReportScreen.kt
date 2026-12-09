@@ -16,18 +16,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.roadlens.app.data.local.entity.ScanSessionEntity
 import com.roadlens.app.domain.util.ExportFileHelper
+import com.roadlens.app.domain.util.MediaStoreDownloadsWriter
 import com.roadlens.app.domain.util.PdfReportDocumentData
 import com.roadlens.app.domain.util.ReportExportHelper
 import com.roadlens.app.domain.util.ReportPdfExporter
+import com.roadlens.app.ui.components.ReportExportFeedbackDialogs
 import com.roadlens.app.ui.components.ReportMetricItem
 import com.roadlens.app.ui.components.ReportSessionCard
 import com.roadlens.app.ui.components.SessionDetailDialog
 import com.roadlens.app.ui.viewmodel.ReportViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.OutputStream
 
 /**
- * Enterprise road inspection reporting screen with history list and snapshot-backed CSV/PDF export.
+ * Enterprise road inspection reporting screen with history list and snapshot-backed CSV/PDF/ZIP export.
  * Strictly under 200 lines per project engineering rules.
  */
 @Composable
@@ -35,7 +38,8 @@ fun ReportScreen(
     viewModel: ReportViewModel,
     modifier: Modifier = Modifier,
     onShareCsv: ((csvContent: String, fileNamePrefix: String, subject: String) -> Unit)? = null,
-    onSharePdf: ((pdfData: PdfReportDocumentData, fileNamePrefix: String, subject: String) -> Unit)? = null
+    onSharePdf: ((pdfData: PdfReportDocumentData, fileNamePrefix: String, subject: String) -> Unit)? = null,
+    onDownloadSessionOriginalZip: (suspend (fileName: String, writeZip: (OutputStream) -> Unit) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val sessions by viewModel.sessionReports.collectAsState()
@@ -46,8 +50,10 @@ fun ReportScreen(
     val selectedDetail by viewModel.selectedSessionDetail.collectAsState()
     val isExporting by viewModel.isExporting.collectAsState()
     val exportError by viewModel.exportError.collectAsState()
+    val exportSuccessMessage by viewModel.exportSuccessMessage.collectAsState()
 
     val brandNavy = Color(0xFF0B1F3A)
+    val downloadsWriter = remember(context) { MediaStoreDownloadsWriter(context) }
     val shareCsv: suspend (String, String, String) -> Unit = { csv, prefix, subject ->
         if (onShareCsv != null) {
             onShareCsv.invoke(csv, prefix, subject)
@@ -62,6 +68,13 @@ fun ReportScreen(
         } else {
             val file = withContext(Dispatchers.IO) { ReportPdfExporter.exportPdfFile(context, pdfData, prefix) }
             ExportFileHelper.shareExportFile(context, file, "application/pdf", subject, "Share Inspection PDF via")
+        }
+    }
+    val writeSessionZip: suspend (String, (OutputStream) -> Unit) -> Unit = { fileName, writeZip ->
+        if (onDownloadSessionOriginalZip != null) {
+            onDownloadSessionOriginalZip.invoke(fileName, writeZip)
+        } else {
+            downloadsWriter.writeZip(fileName, writeZip)
         }
     }
     val exportSessionCsv: (ScanSessionEntity) -> Unit = { session ->
@@ -81,20 +94,13 @@ fun ReportScreen(
         )
     }
 
-    exportError?.let { errorMessage ->
-        AlertDialog(
-            onDismissRequest = { viewModel.clearExportError() },
-            title = { Text("Export Failed", fontWeight = FontWeight.Bold, color = brandNavy) },
-            text = { Text(errorMessage, fontSize = 13.sp, color = Color(0xFF334155)) },
-            confirmButton = {
-                TextButton(onClick = { viewModel.clearExportError() }) {
-                    Text("Dismiss", fontWeight = FontWeight.SemiBold, color = brandNavy)
-                }
-            },
-            containerColor = Color.White,
-            shape = RoundedCornerShape(14.dp)
-        )
-    }
+    ReportExportFeedbackDialogs(
+        exportError = exportError,
+        exportSuccessMessage = exportSuccessMessage,
+        onDismissError = { viewModel.clearExportError() },
+        onDismissSuccess = { viewModel.clearExportSuccess() },
+        brandNavy = brandNavy
+    )
 
     val hasExportableData = rawEvents.isNotEmpty() || rawSessions.isNotEmpty()
     var exportMenuExpanded by remember { mutableStateOf(false) }
@@ -176,7 +182,9 @@ fun ReportScreen(
                     ReportSessionCard(
                         item = item,
                         onClick = { viewModel.selectSession(item.session) },
-                        onExport = { exportSessionCsv(item.session) }
+                        onExport = { exportSessionCsv(item.session) },
+                        onDownloadImagesZip = { viewModel.exportSessionOriginalImagesZip(item.session.sessionId, writeSessionZip) },
+                        isExporting = isExporting
                     )
                 }
             }

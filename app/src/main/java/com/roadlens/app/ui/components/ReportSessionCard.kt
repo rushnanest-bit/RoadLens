@@ -15,7 +15,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.roadlens.app.domain.model.SessionReportItem
@@ -37,7 +40,13 @@ internal fun ReportMetricItem(label: String, value: String, valueColor: Color = 
 }
 
 @Composable
-internal fun ReportSessionCard(item: SessionReportItem, onClick: () -> Unit, onExport: () -> Unit) {
+internal fun ReportSessionCard(
+    item: SessionReportItem,
+    onClick: () -> Unit,
+    onExport: () -> Unit,
+    onDownloadImagesZip: () -> Unit = {},
+    isExporting: Boolean = false
+) {
     val timeFormat = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
     val start = item.session.startLocation ?: "Origin"
     val stop = item.session.stopLocation ?: "In progress"
@@ -49,7 +58,15 @@ internal fun ReportSessionCard(item: SessionReportItem, onClick: () -> Unit, onE
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(item.session.vehicleLabel, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF0B1F3A))
+                Text(
+                    item.session.vehicleLabel,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = Color(0xFF0B1F3A),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     val isDone = item.session.status == "COMPLETED"
                     Surface(color = if (isDone) Color(0xFFCCFBF1) else Color(0xFFFEF3C7), shape = RoundedCornerShape(6.dp)) {
@@ -61,13 +78,28 @@ internal fun ReportSessionCard(item: SessionReportItem, onClick: () -> Unit, onE
                             color = if (isDone) Color(0xFF0F766E) else Color(0xFFB45309)
                         )
                     }
-                    Surface(color = Color(0xFFF1F5F9), shape = RoundedCornerShape(6.dp), modifier = Modifier.clickable(onClick = onExport)) {
+                    Surface(color = Color(0xFFF1F5F9), shape = RoundedCornerShape(6.dp), modifier = Modifier.clickable(enabled = !isExporting, onClick = onExport)) {
                         Text(
                             "Export",
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF0B1F3A)
+                        )
+                    }
+                    Surface(
+                        color = Color(0xFFE0F2FE),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .semantics { contentDescription = "Download original images ZIP for ${item.session.vehicleLabel}" }
+                            .clickable(enabled = !isExporting, onClick = onDownloadImagesZip)
+                    ) {
+                        Text(
+                            "Images ZIP",
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF0369A1)
                         )
                     }
                 }
