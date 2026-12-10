@@ -263,9 +263,10 @@ class DialogsDirectComposeTest {
     }
 
     @Test
-    fun testSessionDetailDialog_exportSessionCsvAndPdfInvokeCallbacks() {
+    fun testSessionDetailDialog_exportSessionCsvPdfAndGeoJsonInvokeCallbacks() {
         var exportedCsv = false
         var exportedPdf = false
+        var exportedGeoJson = false
         val session = ScanSessionEntity(
             sessionId = "session-export",
             vehicleLabel = "Patrol-11",
@@ -281,7 +282,8 @@ class DialogsDirectComposeTest {
                         detail = detail,
                         onDismiss = {},
                         onExportCsv = { exportedCsv = true },
-                        onExportPdf = { exportedPdf = true }
+                        onExportPdf = { exportedPdf = true },
+                        onExportGeoJson = { exportedGeoJson = true }
                     )
                 }
             }
@@ -292,6 +294,7 @@ class DialogsDirectComposeTest {
         }
         assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export as CSV"))
         assertTrue(ComposeSemanticsTestHelper.hasText("Export as PDF"))
+        assertTrue(ComposeSemanticsTestHelper.hasText("Export as GeoJSON"))
         activityRule.scenario.onActivity {
             assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export as CSV"))
         }
@@ -305,8 +308,18 @@ class DialogsDirectComposeTest {
             assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export as PDF"))
         }
         assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Export as PDF"))
+
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export Report"))
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export as GeoJSON"))
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export as GeoJSON"))
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Export as GeoJSON"))
         assertTrue(exportedCsv)
         assertTrue(exportedPdf)
+        assertTrue(exportedGeoJson)
     }
 
     @Test

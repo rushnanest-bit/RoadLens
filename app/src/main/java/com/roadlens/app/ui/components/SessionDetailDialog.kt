@@ -1,6 +1,5 @@
 package com.roadlens.app.ui.components
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -27,6 +26,7 @@ fun SessionDetailDialog(
     onDismiss: () -> Unit,
     onExportCsv: () -> Unit = {},
     onExportPdf: () -> Unit = {},
+    onExportGeoJson: () -> Unit = {},
     onDeleteSession: (() -> Unit)? = null,
     maxContentHeight: Dp = 460.dp,
     reviewActions: List<ReviewActionEntity> = emptyList(),
@@ -127,26 +127,14 @@ fun SessionDetailDialog(
                 ) {
                     Text("Export Report", color = Color.White, fontWeight = FontWeight.SemiBold)
                 }
-                DropdownMenu(
+                ReportExportFormatDropdown(
                     expanded = exportMenuExpanded,
                     onDismissRequest = { exportMenuExpanded = false },
-                    modifier = Modifier.background(Color.White)
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Export as CSV", color = brandNavy, fontWeight = FontWeight.SemiBold, fontSize = 13.sp) },
-                        onClick = {
-                            exportMenuExpanded = false
-                            onExportCsv()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Export as PDF", color = brandNavy, fontWeight = FontWeight.SemiBold, fontSize = 13.sp) },
-                        onClick = {
-                            exportMenuExpanded = false
-                            onExportPdf()
-                        }
-                    )
-                }
+                    brandNavy = brandNavy,
+                    onExportCsv = onExportCsv,
+                    onExportPdf = onExportPdf,
+                    onExportGeoJson = onExportGeoJson
+                )
             }
         },
         dismissButton = {

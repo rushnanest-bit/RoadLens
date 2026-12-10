@@ -6,20 +6,19 @@ import com.roadlens.app.data.local.entity.DetectionEventEntity
 import com.roadlens.app.data.local.entity.ReviewActionEntity
 import com.roadlens.app.data.local.entity.ScanSessionEntity
 import com.roadlens.app.data.repository.RoadInspectionRepository
+import com.roadlens.app.domain.model.ExportDataSnapshot
 import com.roadlens.app.domain.model.SessionDetailReport
 import com.roadlens.app.domain.model.SessionReportItem
 import com.roadlens.app.domain.util.PdfReportDocumentData
 import com.roadlens.app.domain.util.ReportExportHelper
+import com.roadlens.app.domain.util.ReportGeoJsonExporter
 import com.roadlens.app.domain.util.ReportPdfFormatter
 import com.roadlens.app.domain.util.SessionOriginalImagesZipExporter
 import com.roadlens.app.domain.util.SessionZipExportOutcome
-import com.roadlens.app.domain.util.SessionZipExportResult
 import com.roadlens.app.domain.util.effectiveClassId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -28,12 +27,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.OutputStream
 
 /**
- * ViewModel managing fleet inspection session reports, detail inspection views, and snapshot-backed CSV/PDF/ZIP exports.
+ * ViewModel managing fleet inspection session reports, detail inspection views, and snapshot-backed CSV/PDF/GeoJSON/ZIP exports.
  * Strictly under 200 lines per project engineering rules.
  */
 class ReportViewModel(
@@ -109,53 +107,63 @@ class ReportViewModel(
     fun buildSessionPdfReport(session: ScanSessionEntity, generatedAtMs: Long = System.currentTimeMillis()): PdfReportDocumentData =
         ReportPdfFormatter.buildDocument(rawSessions.value, rawEvents.value, rawReviewActions.value, targetSession = session, generatedAtMs = generatedAtMs)
 
+    fun generateAllSessionsGeoJson(): String? =
+        if (rawSessions.value.isEmpty() && rawEvents.value.isEmpty()) null
+        else ReportGeoJsonExporter.generateGeoJson(rawSessions.value, rawEvents.value, rawReviewActions.value)
+
+    fun generateSessionGeoJson(session: ScanSessionEntity): String =
+        ReportGeoJsonExporter.generateSessionGeoJson(session, rawEvents.value, rawReviewActions.value)
+
     fun exportFleetCsv(onReady: suspend (csv: String, fileNamePrefix: String, subject: String) -> Unit) =
-        launchExport("No inspection data available to export.", "Failed to export CSV report.") {
-            val payload = withContext(ioDispatcher) {
-                val snapshot = repository.getFleetExportSnapshot()
-                if (snapshot.sessions.isEmpty() && snapshot.events.isEmpty()) null
-                else ReportExportHelper.generateCsv(snapshot.sessions, snapshot.events, snapshot.reviewActions)
-            }
-            payload?.let { onReady(it, "roadlens_inspection_report", "RoadLens Road Inspection Report") } != null
+        exportFleetPayload("Failed to export CSV report.", "RoadLens Road Inspection Report", onReady) {
+            ReportExportHelper.generateCsv(it.sessions, it.events, it.reviewActions)
         }
 
     fun exportSessionCsv(sessionId: String, onReady: suspend (csv: String, fileNamePrefix: String, subject: String) -> Unit) =
-        launchExport("Session is no longer available to export.", "Failed to export session CSV report.") {
-            val payload = withContext(ioDispatcher) {
-                val snapshot = repository.getSessionExportSnapshot(sessionId) ?: return@withContext null
-                val session = snapshot.sessions.firstOrNull() ?: return@withContext null
-                Triple(
-                    ReportExportHelper.generateSessionCsv(session, snapshot.events, snapshot.reviewActions),
-                    ReportExportHelper.sessionFilePrefix(session),
-                    ReportExportHelper.sessionShareSubject(session)
-                )
-            }
-            payload?.let { (csv, prefix, subject) -> onReady(csv, prefix, subject) } != null
+        exportSessionPayload(sessionId, "Failed to export session CSV report.", "", onReady) { session, snap ->
+            ReportExportHelper.generateSessionCsv(session, snap.events, snap.reviewActions)
+        }
+
+    fun exportFleetGeoJson(onReady: suspend (geoJson: String, fileNamePrefix: String, subject: String) -> Unit) =
+        exportFleetPayload("Failed to export GeoJSON report.", "RoadLens Road Inspection Report (GeoJSON)", onReady) {
+            ReportGeoJsonExporter.generateGeoJson(it.sessions, it.events, it.reviewActions)
+        }
+
+    fun exportSessionGeoJson(sessionId: String, onReady: suspend (geoJson: String, fileNamePrefix: String, subject: String) -> Unit) =
+        exportSessionPayload(sessionId, "Failed to export session GeoJSON report.", " (GeoJSON)", onReady) { session, snap ->
+            ReportGeoJsonExporter.generateSessionGeoJson(session, snap.events, snap.reviewActions)
         }
 
     fun exportFleetPdf(generatedAtMs: Long = System.currentTimeMillis(), onReady: suspend (PdfReportDocumentData, String, String) -> Unit) =
-        launchExport("No inspection data available to export.", "Failed to export PDF report.") {
-            val payload = withContext(ioDispatcher) {
-                val snapshot = repository.getFleetExportSnapshot()
-                if (snapshot.sessions.isEmpty() && snapshot.events.isEmpty()) null
-                else ReportPdfFormatter.buildDocument(snapshot.sessions, snapshot.events, snapshot.reviewActions, null, generatedAtMs)
-            }
-            payload?.let { onReady(it, "roadlens_inspection_report", "RoadLens Road Inspection Report (PDF)") } != null
+        exportFleetPayload("Failed to export PDF report.", "RoadLens Road Inspection Report (PDF)", onReady) {
+            ReportPdfFormatter.buildDocument(it.sessions, it.events, it.reviewActions, null, generatedAtMs)
         }
 
     fun exportSessionPdf(sessionId: String, generatedAtMs: Long = System.currentTimeMillis(), onReady: suspend (PdfReportDocumentData, String, String) -> Unit) =
-        launchExport("Session is no longer available to export.", "Failed to export session PDF report.") {
-            val payload = withContext(ioDispatcher) {
-                val snapshot = repository.getSessionExportSnapshot(sessionId) ?: return@withContext null
-                val session = snapshot.sessions.firstOrNull() ?: return@withContext null
-                Triple(
-                    ReportPdfFormatter.buildDocument(snapshot.sessions, snapshot.events, snapshot.reviewActions, session, generatedAtMs),
-                    ReportExportHelper.sessionFilePrefix(session),
-                    "${ReportExportHelper.sessionShareSubject(session)} (PDF)"
-                )
-            }
-            payload?.let { (pdf, prefix, subject) -> onReady(pdf, prefix, subject) } != null
+        exportSessionPayload(sessionId, "Failed to export session PDF report.", " (PDF)", onReady) { session, snap ->
+            ReportPdfFormatter.buildDocument(snap.sessions, snap.events, snap.reviewActions, session, generatedAtMs)
         }
+
+    private fun <T> exportFleetPayload(
+        fallbackError: String,
+        subject: String,
+        onReady: suspend (T, String, String) -> Unit,
+        build: (ExportDataSnapshot) -> T
+    ) = launchExport("No inspection data available to export.", fallbackError) {
+        val payload = ReportExportCoordinator.loadFleetPayload(repository, ioDispatcher, build)
+        payload?.let { onReady(it, "roadlens_inspection_report", subject) } != null
+    }
+
+    private fun <T> exportSessionPayload(
+        sessionId: String,
+        fallbackError: String,
+        subjectSuffix: String,
+        onReady: suspend (T, String, String) -> Unit,
+        build: (ScanSessionEntity, ExportDataSnapshot) -> T
+    ) = launchExport("Session is no longer available to export.", fallbackError) {
+        val payload = ReportExportCoordinator.loadSessionPayload(repository, ioDispatcher, sessionId, subjectSuffix, build)
+        payload?.let { (data, prefix, subject) -> onReady(data, prefix, subject) } != null
+    }
 
     fun exportSessionOriginalImagesZip(sessionId: String, onWriteZip: suspend (fileName: String, writeZip: (OutputStream) -> Unit) -> Unit) =
         exportSessionOriginalImagesZip(sessionId, SessionOriginalImagesZipExporter::isValidReadableImage, onWriteZip)
@@ -165,17 +173,7 @@ class ReportViewModel(
         imageValidator: (File) -> Boolean,
         onWriteZip: suspend (fileName: String, writeZip: (OutputStream) -> Unit) -> Unit
     ) = launchExport("No original evidence images are available for this session.", "Failed to export original images ZIP.") {
-        val outcome = withContext(ioDispatcher) {
-            val snapshot = repository.getSessionExportSnapshot(sessionId) ?: return@withContext SessionZipExportOutcome.Failure("Session is no longer available to export.")
-            val prepared = SessionOriginalImagesZipExporter.prepare(sessionId, snapshot.events, imageValidator)
-            if (prepared.validFiles.isEmpty()) return@withContext SessionZipExportOutcome.Failure(SessionOriginalImagesZipExporter.formatNoImagesError(prepared.skippedCount))
-            val fileName = SessionOriginalImagesZipExporter.buildZipFileName(sessionId)
-            val job = coroutineContext[Job]
-            var exportedCount = 0
-            onWriteZip(fileName) { out -> exportedCount = SessionOriginalImagesZipExporter.writePreparedZip(prepared, out) { job?.ensureActive() } }
-            SessionZipExportOutcome.Success(SessionZipExportResult(fileName, exportedCount, prepared.skippedCount + (prepared.validFiles.size - exportedCount).coerceAtLeast(0)))
-        }
-        when (outcome) {
+        when (val outcome = ReportExportCoordinator.runSessionImagesZipExport(repository, ioDispatcher, sessionId, imageValidator, onWriteZip)) {
             is SessionZipExportOutcome.Success -> { _exportSuccessMessage.value = SessionOriginalImagesZipExporter.formatSuccessMessage(outcome.result); true }
             is SessionZipExportOutcome.Failure -> { _exportError.value = outcome.message; false }
         }

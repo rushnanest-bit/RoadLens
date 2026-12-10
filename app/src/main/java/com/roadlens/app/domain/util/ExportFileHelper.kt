@@ -67,6 +67,10 @@ object ExportFileHelper {
         }
     }
 
+    fun writeUtf8Text(file: File, content: String): File = writeBinarySafely(file) { out ->
+        out.write(content.toByteArray(Charsets.UTF_8))
+    }
+
     fun writeUtf8BomText(file: File, content: String): File = writeBinarySafely(file) { out ->
         out.write(UTF8_BOM)
         out.write(content.toByteArray(Charsets.UTF_8))

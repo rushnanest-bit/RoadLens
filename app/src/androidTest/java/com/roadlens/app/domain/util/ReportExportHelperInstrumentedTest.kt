@@ -16,6 +16,7 @@ import com.roadlens.app.data.local.entity.ReviewActionEntity
 import com.roadlens.app.data.local.entity.ScanSessionEntity
 import com.roadlens.app.data.repository.RoadInspectionRepository
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,6 +27,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 
 /**
  * Instrumented test verifying UTF-8 BOM CSV & PDF file persistence, multi-page PdfDocument rendering,
@@ -329,6 +331,108 @@ class ReportExportHelperInstrumentedTest {
             assertNull(repo.getSessionExportSnapshot("does-not-exist"))
         } finally {
             db.close()
+        }
+    }
+
+    @Test
+    fun testShareGeoJsonReport_writesUtf8WithoutBomCleansStaleCacheAndBuildsChooserIntent() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val exportDir = File(baseContext.cacheDir, "exports").apply { mkdirs() }
+        exportDir.listFiles()?.forEach { it.delete() }
+
+        val staleFile = File(exportDir, "stale_old.geojson").apply {
+            writeText("{}")
+            setLastModified(System.currentTimeMillis() - (25L * 60L * 60L * 1000L))
+        }
+        var capturedIntent: Intent? = null
+        val capturingContext = object : ContextWrapper(baseContext) {
+            override fun startActivity(intent: Intent?) {
+                capturedIntent = intent
+            }
+        }
+
+        val session = ScanSessionEntity(
+            sessionId = "geo-sess-1",
+            vehicleLabel = "Patrol-Geo",
+            routeLabel = "Outer Ring",
+            startedAt = 1700000000000L
+        )
+        val located = DetectionEventEntity(
+            eventId = 1L, sessionId = "geo-sess-1", capturedAt = 1700000001000L,
+            classId = 3, className = "Pothole", confidence = 0.91f,
+            left = 0f, top = 0f, right = 10f, bottom = 10f,
+            latitude = 12.9716, longitude = 77.5946, gpsAccuracyM = 4.2f,
+            locationSource = "GPS", reviewStatus = "CONFIRMED", severity = "HIGH", reviewedAt = 1700000005000L
+        )
+        val unlocated = DetectionEventEntity(
+            eventId = 2L, sessionId = "geo-sess-1", capturedAt = 1700000002000L,
+            classId = 0, className = "Crack", confidence = 0.77f,
+            left = 0f, top = 0f, right = 10f, bottom = 10f,
+            latitude = null, longitude = null, locationSource = "UNLOCATED"
+        )
+        val actions = listOf(
+            ReviewActionEntity(1L, 1L, "CONFIRMED", reviewerLabel = "Geo-Lead", actionAt = 1700000005000L)
+        )
+        val geoJson = ReportGeoJsonExporter.generateSessionGeoJson(session, listOf(located, unlocated), actions)
+
+        ReportGeoJsonExporter.shareGeoJsonReport(
+            context = capturingContext,
+            geoJsonContent = geoJson,
+            fileNamePrefix = ReportExportHelper.sessionFilePrefix(session),
+            subject = "${ReportExportHelper.sessionShareSubject(session)} (GeoJSON)"
+        )
+
+        assertFalse(staleFile.exists())
+        val chooserIntent = capturedIntent!!
+        assertEquals(Intent.ACTION_CHOOSER, chooserIntent.action)
+        assertEquals("Share Inspection GeoJSON via", chooserIntent.getCharSequenceExtra(Intent.EXTRA_TITLE))
+        val targetIntent = IntentCompat.getParcelableExtra(chooserIntent, Intent.EXTRA_INTENT, Intent::class.java)!!
+        assertEquals("application/geo+json", targetIntent.type)
+        assertEquals("RoadLens Session Report - Patrol-Geo (GeoJSON)", targetIntent.getStringExtra(Intent.EXTRA_SUBJECT))
+        assertTrue(targetIntent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        val streamUri = IntentCompat.getParcelableExtra(targetIntent, Intent.EXTRA_STREAM, Uri::class.java)!!
+        assertEquals(streamUri, targetIntent.clipData?.getItemAt(0)?.uri)
+
+        val exportedFile = exportDir.listFiles()
+            ?.firstOrNull { it.name.startsWith("roadlens_session_geo-sess-1_") && it.name.endsWith(".geojson") }
+        assertNotNull(exportedFile)
+        val rawBytes = exportedFile!!.readBytes()
+        assertFalse(rawBytes.size >= 3 && rawBytes[0] == 0xEF.toByte() && rawBytes[1] == 0xBB.toByte() && rawBytes[2] == 0xBF.toByte())
+        assertArrayEquals(geoJson.toByteArray(Charsets.UTF_8), rawBytes)
+
+        val parsed = JSONObject(String(rawBytes, Charsets.UTF_8))
+        assertEquals("FeatureCollection", parsed.getString("type"))
+        val features = parsed.getJSONArray("features")
+        assertEquals(2, features.length())
+        val f0 = features.getJSONObject(0)
+        val coords0 = f0.getJSONObject("geometry").getJSONArray("coordinates")
+        assertEquals(77.5946, coords0.getDouble(0), 1e-6)
+        assertEquals(12.9716, coords0.getDouble(1), 1e-6)
+        assertEquals("Geo-Lead", f0.getJSONObject("properties").getString("reviewer"))
+        val f1 = features.getJSONObject(1)
+        assertTrue(f1.isNull("geometry"))
+
+        exportDir.listFiles()?.forEach { it.delete() }
+    }
+
+    @Test
+    fun testWriteBinarySafely_deletesPartialFileOnMidWriteFailure() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val target = File(baseContext.cacheDir, "partial_fail_${System.nanoTime()}.geojson")
+        try {
+            var threw = false
+            try {
+                ExportFileHelper.writeBinarySafely(target) { out ->
+                    out.write("{\"type\":\"FeatureCollection\"".toByteArray())
+                    throw IOException("Simulated disk error")
+                }
+            } catch (_: IOException) {
+                threw = true
+            }
+            assertTrue(threw)
+            assertFalse(target.exists())
+        } finally {
+            target.delete()
         }
     }
 }
