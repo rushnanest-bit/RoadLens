@@ -307,4 +307,81 @@ class ReviewScreenComposeTest {
         }
         assertEquals(1, retryClicks)
     }
+
+    @Test
+    fun testReviewScreen_separatesInfoNoticeFromQueueErrorRetryBanner() {
+        val sampleQueue = listOf(
+            DetectionEventEntity(
+                eventId = 1L,
+                sessionId = "s-banner",
+                capturedAt = 1000L,
+                classId = 3,
+                className = "Pothole (D40)",
+                confidence = 0.9f,
+                left = 10f,
+                top = 10f,
+                right = 50f,
+                bottom = 50f,
+                reviewStatus = "PENDING"
+            )
+        )
+        var retryClicks = 0
+        var dismissClicks = 0
+
+        // 1. Informational notice displays Dismiss without Retry and never calls onRetry
+        activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                RoadLensTheme {
+                    ReviewScreenContent(
+                        uiState = ReviewUiState(
+                            queue = sampleQueue,
+                            isQueueLoading = false,
+                            feedbackMessage = "Selected defect is no longer available for review."
+                        ),
+                        onStatusFilterSelected = {},
+                        onClassFilterSelected = {},
+                        onSeverityFilterSelected = {},
+                        onClearOptionalFilters = {},
+                        onRetry = { retryClicks++ },
+                        onDismissError = { dismissClicks++ },
+                        onDetectionClick = {}
+                    )
+                }
+            }
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Selected defect is no longer available for review."))
+        activityRule.scenario.onActivity {
+            assertTrue(!ComposeSemanticsTestHelper.hasText("Retry"))
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Dismiss"))
+        }
+        assertEquals(0, retryClicks)
+        assertEquals(1, dismissClicks)
+
+        // 2. Genuine queue-loading error with non-empty queue still displays ErrorBanner with working Retry
+        activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                RoadLensTheme {
+                    ReviewScreenContent(
+                        uiState = ReviewUiState(
+                            queue = sampleQueue,
+                            isQueueLoading = false,
+                            errorMessage = "Transient queue error"
+                        ),
+                        onStatusFilterSelected = {},
+                        onClassFilterSelected = {},
+                        onSeverityFilterSelected = {},
+                        onClearOptionalFilters = {},
+                        onRetry = { retryClicks++ },
+                        onDismissError = {},
+                        onDetectionClick = {}
+                    )
+                }
+            }
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Transient queue error"))
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Retry"))
+        }
+        assertEquals(1, retryClicks)
+    }
 }

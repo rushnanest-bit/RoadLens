@@ -105,6 +105,10 @@ fun RoadLensApp(
                 )
             }
         ) { innerPadding ->
+            val navigateToDefectReview: (Long) -> Unit = { eventId ->
+                reviewViewModel.openDefectForReview(eventId)
+                selectedTab = RoadLensTab.REVIEW
+            }
             when (selectedTab) {
                 RoadLensTab.HOME -> HomeScreen(
                     metrics = uiState.metricsState,
@@ -126,10 +130,12 @@ fun RoadLensApp(
                 )
                 RoadLensTab.MAP -> HazardMapScreen(
                     viewModel = mapViewModel,
+                    onReviewDefect = navigateToDefectReview,
                     modifier = Modifier.padding(innerPadding)
                 )
                 RoadLensTab.REPORT -> ReportScreen(
                     viewModel = reportViewModel,
+                    onReviewDefect = navigateToDefectReview,
                     modifier = Modifier.padding(innerPadding)
                 )
                 RoadLensTab.REVIEW -> ReviewScreen(

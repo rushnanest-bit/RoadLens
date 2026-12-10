@@ -39,12 +39,14 @@ fun ReportScreen(
     modifier: Modifier = Modifier,
     onShareCsv: ((csvContent: String, fileNamePrefix: String, subject: String) -> Unit)? = null,
     onSharePdf: ((pdfData: PdfReportDocumentData, fileNamePrefix: String, subject: String) -> Unit)? = null,
-    onDownloadSessionOriginalZip: (suspend (fileName: String, writeZip: (OutputStream) -> Unit) -> Unit)? = null
+    onDownloadSessionOriginalZip: (suspend (fileName: String, writeZip: (OutputStream) -> Unit) -> Unit)? = null,
+    onReviewDefect: ((Long) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val sessions by viewModel.sessionReports.collectAsState()
     val rawSessions by viewModel.rawSessions.collectAsState()
     val rawEvents by viewModel.rawEvents.collectAsState()
+    val rawReviewActions by viewModel.rawReviewActions.collectAsState()
     val activeHazards by viewModel.totalActiveHazards.collectAsState()
     val activePotholes by viewModel.totalActivePotholes.collectAsState()
     val selectedDetail by viewModel.selectedSessionDetail.collectAsState()
@@ -90,7 +92,9 @@ fun ReportScreen(
             onDismiss = { viewModel.selectSession(null) },
             onExportCsv = { exportSessionCsv(detail.session) },
             onExportPdf = { exportSessionPdf(detail.session) },
-            onDeleteSession = { viewModel.deleteSession(detail.session.sessionId) }
+            onDeleteSession = { viewModel.deleteSession(detail.session.sessionId) },
+            reviewActions = rawReviewActions,
+            onReviewDefect = onReviewDefect
         )
     }
 

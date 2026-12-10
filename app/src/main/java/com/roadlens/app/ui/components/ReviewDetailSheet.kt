@@ -62,7 +62,13 @@ fun ReviewDetailSheet(
         val siblings = remember(event.eventId, uiState.sameFrameDetections) {
             uiState.sameFrameDetections.filter { it.eventId != event.eventId }
         }
-        EvidenceViewerDialog(event = event, onDismiss = { showFullViewer = false }, relatedEvents = siblings)
+        EvidenceViewerDialog(
+            event = event,
+            onDismiss = { showFullViewer = false },
+            relatedEvents = siblings,
+            reviewActions = uiState.auditHistory,
+            onReviewDefect = null
+        )
     }
 
     ModalBottomSheet(
@@ -89,7 +95,7 @@ fun ReviewDetailSheet(
             HorizontalDivider(color = Color(0xFFE2E8F0))
             Spacer(Modifier.height(12.dp))
 
-            if (event == null) {
+            if (event == null || uiState.isDetailLoading) {
                 Box(modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(color = Color(0xFF0EA5A4))

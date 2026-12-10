@@ -139,4 +139,32 @@ class MapViewModelRelatedEventsTest {
         vm.selectHazard(blankPathEvent)
         assertTrue(vm.selectedRelatedEvents.value.isEmpty())
     }
+
+    @Test
+    fun selectHazard_exposesAndRefreshesPersistedReviewActionsForSelectedEventOnly() = runTest {
+        val target = DetectionEventEntity(
+            eventId = 10L, sessionId = "s1", capturedAt = 1000L, classId = 3, className = "Pothole",
+            confidence = 0.9f, left = 10f, top = 10f, right = 80f, bottom = 80f,
+            latitude = 12.9716, longitude = 77.5946, locationSource = "GPS", reviewStatus = "PENDING"
+        )
+        val other = target.copy(eventId = 11L)
+        val dao = FakeEventDao(listOf(target, other))
+        val actionDao = FakeReviewActionStoreDao()
+        val repo = RoadInspectionRepository(injectedEventDao = dao, injectedSessionDao = FakeSessionDao(), injectedReviewActionDao = actionDao)
+        val vm = MapViewModel(repo)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        vm.selectHazard(target)
+        assertTrue(vm.selectedReviewActions.value.isEmpty())
+
+        repo.updateReview(10L, status = "CONFIRMED", reviewerLabel = "Inspector-M", reviewedAt = 5000L)
+        repo.updateReview(11L, status = "DISMISSED", reviewerLabel = "Other-Reviewer", reviewedAt = 6000L)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(listOf(10L), vm.selectedReviewActions.value.map { it.eventId })
+        assertEquals("Inspector-M", vm.selectedReviewActions.value.single().reviewerLabel)
+
+        vm.selectHazard(null)
+        assertTrue(vm.selectedReviewActions.value.isEmpty())
+    }
 }

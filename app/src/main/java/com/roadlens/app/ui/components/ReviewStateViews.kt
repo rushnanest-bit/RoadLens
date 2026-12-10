@@ -1,5 +1,6 @@
 package com.roadlens.app.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,7 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.roadlens.app.ui.viewmodel.ReviewFilter
 
 /**
- * Loading, empty, and error UI state composables for the Defect Review queue.
+ * Loading, empty, informational, and error UI state composables for the Defect Review queue.
  * Strictly under 200 lines per project engineering rules.
  */
 @Composable
@@ -49,6 +50,31 @@ internal fun ReviewErrorBanner(
             }
             TextButton(onClick = onDismiss, contentPadding = PaddingValues(horizontal = 6.dp)) {
                 Text("Dismiss", color = Color(0xFF6B7280), fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ReviewInfoBanner(
+    message: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = Color(0xFFF1F5F9),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(message, color = Color(0xFF0B1F3A), fontSize = 12.sp, modifier = Modifier.weight(1f))
+            TextButton(onClick = onDismiss, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                Text("Dismiss", color = Color(0xFF475569), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
             }
         }
     }

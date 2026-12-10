@@ -339,6 +339,44 @@ class ReviewDetailSheetComposeTest {
         assertEquals(0, confirmClicks)
     }
 
+    @Test
+    fun detailSheet_whenDetailLoading_displaysLoadingIndicatorInsteadOfStaleDefect() {
+        val staleDefect = DetectionEventEntity(
+            eventId = 99L,
+            sessionId = "s-stale",
+            capturedAt = 1000L,
+            classId = 0,
+            className = "Longitudinal Crack (D00)",
+            confidence = 0.88f,
+            left = 10f,
+            top = 10f,
+            right = 60f,
+            bottom = 60f,
+            reviewStatus = "PENDING"
+        )
+
+        activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                RoadLensTheme {
+                    ReviewDetailSheet(
+                        uiState = ReviewUiState(selectedEvent = staleDefect, isDetailLoading = true),
+                        onDismiss = {},
+                        onConfirm = {},
+                        onDismissDetection = {},
+                        onReopen = {},
+                        onClearMessages = {}
+                    )
+                }
+            }
+        }
+
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Loading detection details..."))
+        activityRule.scenario.onActivity {
+            assertFalse(ComposeSemanticsTestHelper.hasText("Longitudinal Crack (D00)"))
+            assertFalse(ComposeSemanticsTestHelper.hasText("Confirm Defect"))
+        }
+    }
+
     private fun hasDisabledAncestor(text: String): Boolean {
         var current = ComposeSemanticsTestHelper.findNodeWithText(text)
         while (current != null) {

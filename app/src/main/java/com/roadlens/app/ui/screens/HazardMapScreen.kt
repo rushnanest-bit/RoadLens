@@ -43,7 +43,8 @@ import org.maplibre.android.maps.MapView
 @Composable
 fun HazardMapScreen(
     viewModel: MapViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onReviewDefect: ((Long) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -53,6 +54,7 @@ fun HazardMapScreen(
     val hazards by viewModel.hazards.collectAsState()
     val selectedHazard by viewModel.selectedHazard.collectAsState()
     val selectedRelatedEvents by viewModel.selectedRelatedEvents.collectAsState()
+    val selectedReviewActions by viewModel.selectedReviewActions.collectAsState()
 
     val locationTracker = remember { LocationTracker(context) }
     val userLocation by locationTracker.currentLocation.collectAsState()
@@ -187,7 +189,9 @@ fun HazardMapScreen(
             EvidenceViewerDialog(
                 event = hazard,
                 onDismiss = { viewModel.selectHazard(null) },
-                relatedEvents = selectedRelatedEvents
+                relatedEvents = selectedRelatedEvents,
+                reviewActions = selectedReviewActions,
+                onReviewDefect = onReviewDefect?.let { cb -> { id -> viewModel.selectHazard(null); cb(id) } }
             )
         }
     }

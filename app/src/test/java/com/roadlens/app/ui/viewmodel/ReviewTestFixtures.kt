@@ -19,6 +19,7 @@ internal class FakeReviewSessionDao(
 ) : ScanSessionDao {
     private val sessionsFlow = MutableStateFlow(initialSessions)
     var sessionLookupGate: CompletableDeferred<Unit>? = null
+    val perSessionGates: MutableMap<String, CompletableDeferred<Unit>> = mutableMapOf()
     var failOnLookupForSessionId: String? = null
 
     override suspend fun insertSession(session: ScanSessionEntity) {
@@ -27,6 +28,7 @@ internal class FakeReviewSessionDao(
     override suspend fun updateSession(session: ScanSessionEntity) = Unit
     override fun getAllSessions(): Flow<List<ScanSessionEntity>> = sessionsFlow
     override suspend fun getSessionById(sessionId: String): ScanSessionEntity? {
+        perSessionGates[sessionId]?.await()
         sessionLookupGate?.await()
         if (failOnLookupForSessionId == sessionId) error("Session lookup failed")
         return sessionsFlow.value.firstOrNull { it.sessionId == sessionId }

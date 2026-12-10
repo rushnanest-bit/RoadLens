@@ -82,4 +82,13 @@ internal object ReviewQueueHelper {
         }.distinctBy { it.eventId }
         return listOf(selected) + siblings
     }
+
+    fun resolveNavigationNotice(event: DetectionEventEntity?): String? = when {
+        event == null -> "Selected defect is no longer available for review."
+        event.reviewStatus != ReviewStatus.PENDING.name -> {
+            val statusLabel = ReviewStatus.fromDbValue(event.reviewStatus)?.label ?: event.reviewStatus
+            "This defect is already $statusLabel and is no longer pending review."
+        }
+        else -> null
+    }
 }

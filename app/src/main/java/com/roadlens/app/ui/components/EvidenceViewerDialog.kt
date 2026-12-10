@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.roadlens.app.data.local.entity.DetectionEventEntity
+import com.roadlens.app.data.local.entity.ReviewActionEntity
 import com.roadlens.app.domain.util.effectiveClassName
 import com.roadlens.app.ui.util.rememberEvidenceImageState
 import java.io.File
@@ -28,7 +29,9 @@ import java.util.Locale
 fun EvidenceViewerDialog(
     event: DetectionEventEntity,
     onDismiss: () -> Unit,
-    relatedEvents: List<DetectionEventEntity> = emptyList()
+    relatedEvents: List<DetectionEventEntity> = emptyList(),
+    reviewActions: List<ReviewActionEntity> = emptyList(),
+    onReviewDefect: ((Long) -> Unit)? = null
 ) {
     val brandNavy = Color(0xFF0B1F3A)
     val hasAnnotatedSource = !event.originalEvidencePath.isNullOrBlank() || !event.evidencePath.isNullOrBlank()
@@ -72,17 +75,25 @@ fun EvidenceViewerDialog(
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                val chipColors = FilterChipDefaults.filterChipColors(
+                    labelColor = brandNavy,
+                    selectedContainerColor = Color(0xFFCCFBF1),
+                    selectedLabelColor = Color(0xFF0F766E),
+                    disabledLabelColor = Color(0xFF94A3B8)
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     FilterChip(
                         selected = !showOriginal,
                         onClick = { showOriginal = false },
                         enabled = hasAnnotatedSource,
+                        colors = chipColors,
                         label = { Text("Annotated", fontSize = 12.sp) }
                     )
                     FilterChip(
                         selected = showOriginal,
                         onClick = { showOriginal = true },
                         enabled = !event.originalEvidencePath.isNullOrBlank(),
+                        colors = chipColors,
                         label = { Text("Original", fontSize = 12.sp) }
                     )
                 }
@@ -104,6 +115,13 @@ fun EvidenceViewerDialog(
                 val lon = event.longitude?.let { String.format(Locale.US, "%.5f", it) } ?: "N/A"
                 Text("Captured: $formattedDate", fontSize = 12.sp, color = Color(0xFF4B5563))
                 Text("Location (${event.locationSource}): $lat, $lon", fontSize = 12.sp, color = Color(0xFF4B5563))
+
+                Spacer(Modifier.height(10.dp))
+                EvidenceReviewDetailsSection(
+                    event = event,
+                    reviewActions = reviewActions,
+                    onReviewDefect = onReviewDefect
+                )
             }
         },
         confirmButton = {

@@ -32,6 +32,7 @@ import com.roadlens.app.ui.components.ReviewDetailSheet
 import com.roadlens.app.ui.components.ReviewEmptyState
 import com.roadlens.app.ui.components.ReviewErrorBanner
 import com.roadlens.app.ui.components.ReviewErrorState
+import com.roadlens.app.ui.components.ReviewInfoBanner
 import com.roadlens.app.ui.components.ReviewLoadingState
 import com.roadlens.app.ui.components.ReviewOptionalFiltersRow
 import com.roadlens.app.ui.components.ReviewQueueCard
@@ -135,6 +136,9 @@ internal fun ReviewScreenContent(
         if (queueErrorMessage != null && uiState.queue.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             ReviewErrorBanner(queueErrorMessage, onRetry, onDismissError)
+        } else if (!isDetailOpen && uiState.feedbackMessage != null) {
+            Spacer(Modifier.height(10.dp))
+            ReviewInfoBanner(uiState.feedbackMessage, onDismissError)
         }
 
         Spacer(Modifier.height(12.dp))

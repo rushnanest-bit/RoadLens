@@ -14,7 +14,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.roadlens.app.data.local.entity.DetectionEventEntity
+import com.roadlens.app.data.local.entity.ReviewActionEntity
 import com.roadlens.app.domain.model.SessionDetailReport
 
 /**
@@ -28,10 +28,15 @@ fun SessionDetailDialog(
     onExportCsv: () -> Unit = {},
     onExportPdf: () -> Unit = {},
     onDeleteSession: (() -> Unit)? = null,
-    maxContentHeight: Dp = 460.dp
+    maxContentHeight: Dp = 460.dp,
+    reviewActions: List<ReviewActionEntity> = emptyList(),
+    onReviewDefect: ((Long) -> Unit)? = null
 ) {
     val brandNavy = Color(0xFF0B1F3A)
-    var inspectedEvent by remember { mutableStateOf<DetectionEventEntity?>(null) }
+    var inspectedEventId by remember { mutableStateOf<Long?>(null) }
+    val inspectedEvent = remember(inspectedEventId, detail.events) {
+        inspectedEventId?.let { id -> detail.events.firstOrNull { it.eventId == id } }
+    }
 
     inspectedEvent?.let { ev ->
         val siblings = remember(ev, detail.events) {
@@ -42,10 +47,20 @@ fun SessionDetailDialog(
                     )
             }
         }
+        val eventReviewActions = remember(ev.eventId, reviewActions) {
+            reviewActions.filter { it.eventId == ev.eventId }
+        }
         EvidenceViewerDialog(
             event = ev,
-            onDismiss = { inspectedEvent = null },
-            relatedEvents = siblings
+            onDismiss = { inspectedEventId = null },
+            relatedEvents = siblings,
+            reviewActions = eventReviewActions,
+            onReviewDefect = onReviewDefect?.let { cb ->
+                { eventId ->
+                    inspectedEventId = null
+                    cb(eventId)
+                }
+            }
         )
     }
 
@@ -96,7 +111,7 @@ fun SessionDetailDialog(
                         SessionDetectionRow(
                             ev = ev,
                             brandNavy = brandNavy,
-                            onInspect = { inspectedEvent = ev }
+                            onInspect = { inspectedEventId = ev.eventId }
                         )
                     }
                 }

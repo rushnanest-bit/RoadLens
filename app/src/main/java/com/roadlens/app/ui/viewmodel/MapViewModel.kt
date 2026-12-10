@@ -3,6 +3,7 @@ package com.roadlens.app.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.roadlens.app.data.local.entity.DetectionEventEntity
+import com.roadlens.app.data.local.entity.ReviewActionEntity
 import com.roadlens.app.data.repository.RoadInspectionRepository
 import com.roadlens.app.domain.model.MapDefectFilter
 import com.roadlens.app.domain.model.MapStatusFilter
@@ -39,7 +40,11 @@ class MapViewModel(
     private val _selectedRelatedEvents = MutableStateFlow<List<DetectionEventEntity>>(emptyList())
     val selectedRelatedEvents: StateFlow<List<DetectionEventEntity>> = _selectedRelatedEvents.asStateFlow()
 
+    private val _selectedReviewActions = MutableStateFlow<List<ReviewActionEntity>>(emptyList())
+    val selectedReviewActions: StateFlow<List<ReviewActionEntity>> = _selectedReviewActions.asStateFlow()
+
     private var latestEvents: List<DetectionEventEntity> = emptyList()
+    private var latestReviewActions: List<ReviewActionEntity> = emptyList()
     private val pendingOptimisticStatuses = mutableMapOf<Long, String>()
 
     init {
@@ -54,6 +59,12 @@ class MapViewModel(
                     }
                 }
                 _selectedRelatedEvents.value = computeRelatedEvents(_selectedHazard.value, allEvents)
+            }
+        }
+        viewModelScope.launch {
+            repository.getAllReviewActions().collect { actions ->
+                latestReviewActions = actions
+                _selectedReviewActions.value = filterActionsFor(_selectedHazard.value, actions)
             }
         }
     }
@@ -105,7 +116,14 @@ class MapViewModel(
         }
         _selectedHazard.value = resolved
         _selectedRelatedEvents.value = computeRelatedEvents(resolved, latestEvents)
+        _selectedReviewActions.value = filterActionsFor(resolved, latestReviewActions)
     }
+
+    private fun filterActionsFor(
+        selected: DetectionEventEntity?,
+        actions: List<ReviewActionEntity>
+    ): List<ReviewActionEntity> =
+        if (selected == null) emptyList() else actions.filter { it.eventId == selected.eventId }
 
     private fun computeRelatedEvents(
         selected: DetectionEventEntity?,
