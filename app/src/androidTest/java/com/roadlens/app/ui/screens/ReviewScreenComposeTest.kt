@@ -148,6 +148,7 @@ class ReviewScreenComposeTest {
         try {
             // 1-2. Default filter is Pending and all 4 status filter counts appear accurately
             assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Pending (2)"))
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Pothole (D40)"))
             assertEquals(ReviewFilter.PENDING, reviewVm.uiState.value.statusFilter)
             activityRule.scenario.onActivity {
                 assertTrue(ComposeSemanticsTestHelper.hasText("Confirmed (1)"))
