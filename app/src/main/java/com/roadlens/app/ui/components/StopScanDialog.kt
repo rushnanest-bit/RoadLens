@@ -1,7 +1,9 @@
 package com.roadlens.app.ui.components
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -10,6 +12,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.roadlens.app.ui.theme.BrandNavy
+import com.roadlens.app.ui.theme.BrandTeal
+import com.roadlens.app.ui.theme.SlateDark
+import com.roadlens.app.ui.theme.SlateMuted
 
 /**
  * Dialog prompting for destination / stop location when ending a live scan session.
@@ -24,8 +30,20 @@ fun StopScanDialog(
     var locationInput by remember { mutableStateOf("") }
     var isError by remember { mutableStateOf(false) }
 
-    val brandNavy = Color(0xFF0B1F3A)
     val dangerRed = Color(0xFFDC2626)
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = SlateDark,
+        unfocusedTextColor = SlateDark,
+        focusedContainerColor = Color.White,
+        unfocusedContainerColor = Color.White,
+        focusedBorderColor = BrandTeal,
+        unfocusedBorderColor = Color(0xFFCBD5E1),
+        focusedLabelColor = BrandTeal,
+        unfocusedLabelColor = SlateMuted,
+        focusedPlaceholderColor = SlateMuted,
+        unfocusedPlaceholderColor = SlateMuted,
+        cursorColor = BrandTeal
+    )
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -33,12 +51,12 @@ fun StopScanDialog(
             color = Color.White,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
         ) {
-            Column(modifier = Modifier.padding(22.dp)) {
-                Text("Complete Scan Session", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = brandNavy)
+            Column(modifier = Modifier.padding(22.dp).verticalScroll(rememberScrollState())) {
+                Text("Complete Scan Session", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = BrandNavy)
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "Recorded $totalDetections road defect(s) during this route. Enter the ending destination name to archive this session.",
-                    fontSize = 13.sp, color = Color(0xFF6B7280)
+                    fontSize = 13.sp, color = SlateMuted
                 )
 
                 Spacer(Modifier.height(16.dp))
@@ -48,6 +66,7 @@ fun StopScanDialog(
                     label = { Text("Stop Location Name") },
                     placeholder = { Text("Central Terminal / Indiranagar") },
                     singleLine = true,
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -59,7 +78,7 @@ fun StopScanDialog(
                 Spacer(Modifier.height(20.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss) {
-                        Text("Cancel", color = Color(0xFF6B7280), fontWeight = FontWeight.SemiBold)
+                        Text("Cancel", color = SlateMuted, fontWeight = FontWeight.SemiBold)
                     }
                     Spacer(Modifier.width(8.dp))
                     Button(

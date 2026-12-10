@@ -130,6 +130,84 @@ class ScanDialogsConsistencyComposeTest {
     }
 
     @Test
+    fun stopScanDialog_darkTheme_enteredTextHasDarkContrastAndTealFocus() {
+        var confirmedLocation: String? = null
+        var dismissed = false
+
+        activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                RoadLensTheme(darkTheme = true) {
+                    StopScanDialog(
+                        totalDetections = 4,
+                        onDismiss = { dismissed = true },
+                        onConfirm = { loc -> confirmedLocation = loc }
+                    )
+                }
+            }
+        }
+
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Complete Scan Session"))
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.hasText("Stop Location Name"))
+            assertTrue(focusEditableField(0))
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Central Terminal / Indiranagar"))
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.setTextAtIndex(0, "South Terminal"))
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "South Terminal"))
+        Thread.sleep(200L)
+
+        var renderedBitmap: Bitmap? = null
+        var dialogRect: Rect? = null
+        var locationRect: Rect? = null
+        activityRule.scenario.onActivity {
+            val viewRoot = findDialogViewRoot("Complete Scan Session")
+            assertNotNull(viewRoot)
+            val vr = viewRoot!!
+            val rootNode = vr.semanticsOwner.rootSemanticsNode
+            dialogRect = rootNode.boundsInRoot
+            locationRect = findNodeByText(rootNode, "South Terminal")?.boundsInRoot
+            renderedBitmap = renderViewToBitmap(vr.view)
+        }
+
+        val bitmap = renderedBitmap!!
+        try {
+            val rect = dialogRect!!
+            val totalSampled = sampledPixelCount(bitmap, rect, step = 2)
+            val whitePixels = countPixelsInRect(bitmap, rect, step = 2) { r, g, b ->
+                r >= 240 && g >= 240 && b >= 240
+            }
+            assertTrue(
+                "Expected light white dialog surface (white=$whitePixels / $totalSampled)",
+                whitePixels > totalSampled / 3
+            )
+            assertTrue(
+                "Focused Stop Location field should have dark entered text",
+                hasDarkTextPixels(bitmap, locationRect!!)
+            )
+            assertTrue(
+                "Focused Stop Location field should preserve teal border/cursor",
+                hasTealPixels(bitmap, locationRect!!, expandPx = 14)
+            )
+        } finally {
+            bitmap.recycle()
+        }
+
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Finish & Save"))
+        }
+        ComposeSemanticsTestHelper.waitForIdle()
+        assertEquals("South Terminal", confirmedLocation)
+
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Cancel"))
+        }
+        ComposeSemanticsTestHelper.waitForIdle()
+        assertTrue(dismissed)
+    }
+
+    @Test
     fun scanCompletionDialog_darkTheme_usesLightSurfaceNavyActionsAndTealAccents() {
         var viewedReport = false
         var dismissed = false
