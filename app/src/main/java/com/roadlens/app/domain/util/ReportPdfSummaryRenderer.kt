@@ -21,6 +21,7 @@ internal class ReportPdfSummaryRenderer(private val h: ReportPdfCanvasHelper) {
     private fun renderOverviewSection(data: PdfReportDocumentData) {
         val singleSession = if (data.isSingleSession) data.sessions.firstOrNull() else null
         val rows = buildList {
+            addAll(ReportPdfDemoOverlayHelper.buildDemoOverviewRows(data))
             add(("Report Type" to if (data.isSingleSession) "Single-Session Inspection" else "Fleet-Wide Inspection") to ("Generated" to data.generatedAtText))
             if (singleSession != null) {
                 add(("Session ID" to singleSession.sessionId) to ("Vehicle / Route" to "${singleSession.vehicleLabel} (${singleSession.routeLabel})"))
@@ -42,7 +43,8 @@ internal class ReportPdfSummaryRenderer(private val h: ReportPdfCanvasHelper) {
 
         val wrappedRows = rows.map { (left, right) ->
             val leftMaxW = if (right.first.isBlank()) CONTENT_WIDTH - 122f else 160f
-            val leftLines = h.wrapText(left.second, h.metaPaint, leftMaxW, maxLines = 2).ifEmpty { listOf("") }
+            val leftMaxLines = if (right.first.isBlank()) 3 else 2
+            val leftLines = h.wrapText(left.second, h.metaPaint, leftMaxW, maxLines = leftMaxLines).ifEmpty { listOf("") }
             val rightLines = if (right.first.isNotBlank()) {
                 h.wrapText(right.second, h.metaPaint, 134f, maxLines = 2).ifEmpty { listOf("") }
             } else {

@@ -273,4 +273,133 @@ class ReportGeoJsonExporterTest {
         val zeroEventSession = features(ReportGeoJsonExporter.generateSessionGeoJson(sampleSession, listOf(e2), actions))
         assertTrue(zeroEventSession.isEmpty())
     }
+
+    @Suppress("UNCHECKED_CAST")
+    @Test
+    fun demoGeoJson_emitsMetadataAndOnlyAuthoritativeFixtureProvenance_whilePreservingLive() {
+        val cameraSession = sampleSession.copy(sessionId = "demo-cam", sourceMode = "CAMERA")
+        val videoSession = sampleSession.copy(sessionId = "demo-video", sourceMode = "VIDEO")
+        val imageSession = sampleSession.copy(sessionId = "demo-image", sourceMode = "IMAGE")
+        val replayLabeledSession = sampleSession.copy(sessionId = "demo-replay", sourceMode = "AI_REPLAY")
+        val blankSourceSession = sampleSession.copy(sessionId = "demo-blank", sourceMode = "  ")
+
+        val camFixture = sampleEvent(id = 1L, sessionId = "demo-cam", locationSource = "DEMO_FIXTURE", latitude = 12.9716, longitude = 77.5946)
+        val camGps = sampleEvent(id = 2L, sessionId = "demo-cam", locationSource = "GPS", latitude = 12.9800, longitude = 77.6000)
+        val videoFixture = sampleEvent(id = 3L, sessionId = "demo-video", locationSource = " DEMO_FIXTURE ", latitude = 12.9850, longitude = 77.6050)
+        val videoGps = sampleEvent(id = 4L, sessionId = "demo-video", locationSource = "GPS", latitude = 12.9900, longitude = 77.6100)
+        val videoUnlocated = sampleEvent(id = 5L, sessionId = "demo-video", locationSource = "UNLOCATED", latitude = null, longitude = null)
+        val imageGps = sampleEvent(id = 6L, sessionId = "demo-image", locationSource = "GPS", latitude = 12.9950, longitude = 77.6150)
+        val replayGps = sampleEvent(id = 7L, sessionId = "demo-replay", locationSource = "GPS", latitude = 13.0000, longitude = 77.6200)
+        val unknownSourceEvent = sampleEvent(id = 8L, sessionId = "demo-blank", locationSource = "UNKNOWN", latitude = null, longitude = null)
+        val missingSessionEvent = sampleEvent(id = 9L, sessionId = "missing-sess", locationSource = "", latitude = null, longitude = null)
+
+        val allSessions = listOf(cameraSession, videoSession, imageSession, replayLabeledSession, blankSourceSession)
+        val allEvents = listOf(camFixture, camGps, videoFixture, videoGps, videoUnlocated, imageGps, replayGps, unknownSourceEvent, missingSessionEvent)
+
+        // 1. LIVE output (default and explicit isDemo=false) remains completely unpolluted
+        val liveDefault = ReportGeoJsonExporter.generateGeoJson(allSessions, allEvents)
+        val liveExplicit = ReportGeoJsonExporter.generateGeoJson(allSessions, allEvents, isDemo = false)
+        assertEquals(liveDefault, liveExplicit)
+        val liveRoot = TestJsonParser.parseObject(liveDefault)
+        assertFalse(liveRoot.containsKey("metadata"))
+        val liveFeatures = liveRoot["features"] as List<Map<String, Any?>>
+        liveFeatures.forEach { feature ->
+            val p = props(feature)
+            assertFalse(p.containsKey("is_demonstration"))
+            assertFalse(p.containsKey("data_mode"))
+            assertFalse(p.containsKey("data_provenance"))
+        }
+
+        // 2. DEMO fleet output includes FeatureCollection metadata and strict per-event provenance
+        val demoJson = ReportGeoJsonExporter.generateGeoJson(allSessions, allEvents, isDemo = true)
+        val demoRoot = TestJsonParser.parseObject(demoJson)
+        assertEquals("FeatureCollection", demoRoot["type"])
+        val metadata = demoRoot["metadata"] as Map<String, Any?>
+        assertEquals("DEMO", metadata["data_mode"])
+        assertEquals(true, metadata["is_demonstration_data"])
+        assertTrue((metadata["disclosure"] as String).contains("DEMONSTRATION DATA"))
+
+        val demoFeatures = demoRoot["features"] as List<Map<String, Any?>>
+        assertEquals(9, demoFeatures.size)
+
+        // Authoritative DEMO_FIXTURE marker emits DEMO_FIXTURE and valid Point geometry in DEMO mode
+        val pCamFixture = props(demoFeatures[0])
+        assertEquals(true, pCamFixture["is_demonstration"])
+        assertEquals("DEMO", pCamFixture["data_mode"])
+        assertEquals("DEMO_FIXTURE", pCamFixture["data_provenance"])
+        assertEquals("DEMO_FIXTURE", pCamFixture["location_source"])
+        val cCamFixture = coords(demoFeatures[0])
+        assertEquals(77.5946, cCamFixture[0].toDouble(), 1e-6)
+        assertEquals(12.9716, cCamFixture[1].toDouble(), 1e-6)
+
+        val pVideoFixture = props(demoFeatures[2])
+        assertEquals("DEMO_FIXTURE", pVideoFixture["data_provenance"])
+        assertEquals("VIDEO", pVideoFixture["source_mode"])
+        val cVideoFixture = coords(demoFeatures[2])
+        assertEquals(77.6050, cVideoFixture[0].toDouble(), 1e-6)
+        assertEquals(12.9850, cVideoFixture[1].toDouble(), 1e-6)
+
+        // LIVE export must still emit null geometry for DEMO_FIXTURE even with valid coordinates
+        assertNull(liveFeatures[0]["geometry"])
+        assertNull(liveFeatures[2]["geometry"])
+
+        // Non-fixture events in CAMERA, VIDEO, IMAGE, AI_REPLAY, blank, or missing-session contexts emit null data_provenance
+        listOf(1, 3, 4, 5, 6, 7, 8).forEach { idx ->
+            val p = props(demoFeatures[idx])
+            assertEquals("Feature $idx must have is_demonstration=true", true, p["is_demonstration"])
+            assertEquals("Feature $idx must have data_mode=DEMO", "DEMO", p["data_mode"])
+            assertTrue("Feature $idx must contain data_provenance key", p.containsKey("data_provenance"))
+            assertNull("Feature $idx must not infer AI_REPLAY without authoritative marker", p["data_provenance"])
+        }
+        assertFalse(demoJson.contains("\"data_provenance\":\"AI_REPLAY\""))
+
+        // Coordinates remain intact for valid GPS non-fixture events
+        val cVideoGps = coords(demoFeatures[3])
+        assertEquals(77.6100, cVideoGps[0].toDouble(), 1e-6)
+        assertEquals(12.9900, cVideoGps[1].toDouble(), 1e-6)
+
+        // 3. Single-session Demo GeoJSON isolates session and evaluates mixture independently per event
+        val scopedDemo = TestJsonParser.parseObject(
+            ReportGeoJsonExporter.generateSessionGeoJson(videoSession, allEvents, isDemo = true)
+        )
+        assertEquals("DEMO", (scopedDemo["metadata"] as Map<String, Any?>)["data_mode"])
+        val scopedFeatures = scopedDemo["features"] as List<Map<String, Any?>>
+        assertEquals(3, scopedFeatures.size)
+        assertEquals("DEMO_FIXTURE", props(scopedFeatures[0])["data_provenance"])
+        assertEquals(77.6050, coords(scopedFeatures[0])[0].toDouble(), 1e-6)
+        assertEquals(12.9850, coords(scopedFeatures[0])[1].toDouble(), 1e-6)
+        assertNull(props(scopedFeatures[1])["data_provenance"])
+        assertNull(props(scopedFeatures[2])["data_provenance"])
+    }
+
+    @Test
+    fun demoGeoJson_rejectsInvalidDemoFixtureCoordinatesAndNonFixtureSourcesInBothModes() {
+        val validFixture = sampleEvent(id = 1L, locationSource = "DEMO_FIXTURE", latitude = 13.0827, longitude = 80.2707)
+        val nullLatFixture = sampleEvent(id = 2L, locationSource = "DEMO_FIXTURE", latitude = null, longitude = 80.2707)
+        val nanFixture = sampleEvent(id = 3L, locationSource = "DEMO_FIXTURE", latitude = Double.NaN, longitude = 80.2707)
+        val infFixture = sampleEvent(id = 4L, locationSource = "DEMO_FIXTURE", latitude = 13.0827, longitude = Double.POSITIVE_INFINITY)
+        val outOfBoundsLat = sampleEvent(id = 5L, locationSource = "DEMO_FIXTURE", latitude = 95.0, longitude = 80.2707)
+        val outOfBoundsLon = sampleEvent(id = 6L, locationSource = "DEMO_FIXTURE", latitude = 13.0827, longitude = -185.0)
+        val unlocatedWithCoords = sampleEvent(id = 7L, locationSource = "UNLOCATED", latitude = 13.0827, longitude = 80.2707)
+        val validGps = sampleEvent(id = 8L, locationSource = "GPS", latitude = 12.9716, longitude = 77.5946)
+
+        val events = listOf(validFixture, nullLatFixture, nanFixture, infFixture, outOfBoundsLat, outOfBoundsLon, unlocatedWithCoords, validGps)
+
+        val liveFeatures = features(ReportGeoJsonExporter.generateGeoJson(listOf(sampleSession), events, isDemo = false))
+        assertEquals(8, liveFeatures.size)
+        (0..6).forEach { idx -> assertNull("LIVE feature $idx must have null geometry", liveFeatures[idx]["geometry"]) }
+        assertEquals(77.5946, coords(liveFeatures[7])[0].toDouble(), 1e-6)
+        assertEquals(12.9716, coords(liveFeatures[7])[1].toDouble(), 1e-6)
+
+        val demoFeatures = features(ReportGeoJsonExporter.generateGeoJson(listOf(sampleSession), events, isDemo = true))
+        assertEquals(8, demoFeatures.size)
+        assertEquals(80.2707, coords(demoFeatures[0])[0].toDouble(), 1e-6)
+        assertEquals(13.0827, coords(demoFeatures[0])[1].toDouble(), 1e-6)
+        assertEquals("DEMO_FIXTURE", props(demoFeatures[0])["location_source"])
+        assertEquals("DEMO_FIXTURE", props(demoFeatures[0])["data_provenance"])
+        (1..6).forEach { idx -> assertNull("Invalid or unlocated DEMO feature $idx must have null geometry", demoFeatures[idx]["geometry"]) }
+        assertEquals(77.5946, coords(demoFeatures[7])[0].toDouble(), 1e-6)
+        assertEquals(12.9716, coords(demoFeatures[7])[1].toDouble(), 1e-6)
+        assertNull(props(demoFeatures[7])["data_provenance"])
+    }
 }

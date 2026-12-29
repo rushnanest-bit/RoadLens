@@ -41,7 +41,7 @@ open class RoadInspectionRepository(
     private val modelVersion: String = BuildConfig.MODEL_VERSION,
     injectedClusterDao: HazardClusterDao? = null,
     injectedExportSnapshotDao: ExportSnapshotDao? = null
-) {
+) : RoadInspectionDataSource {
     private val sessionDao = injectedSessionDao ?: database?.scanSessionDao() ?: error("Database or DAO required")
     private val eventDao = injectedEventDao ?: database?.detectionEventDao() ?: error("Database or DAO required")
     private val reviewActionDao = injectedReviewActionDao ?: database?.reviewActionDao()
@@ -50,18 +50,18 @@ open class RoadInspectionRepository(
     private val clusteringEngine = clusterDao?.let { HazardClusteringEngine(eventDao, it) }
     private val reviewMutex = Mutex()
 
-    val totalSessions: Flow<Int> = sessionDao.getTotalSessionsCount()
-    val totalHazards: Flow<Int> = eventDao.getTotalHazardsCount()
-    val totalPotholes: Flow<Int> = eventDao.getPotholesCount()
-    val pendingReviews: Flow<Int> = eventDao.getPendingReviewCount()
+    override val totalSessions: Flow<Int> = sessionDao.getTotalSessionsCount()
+    override val totalHazards: Flow<Int> = eventDao.getTotalHazardsCount()
+    override val totalPotholes: Flow<Int> = eventDao.getPotholesCount()
+    override val pendingReviews: Flow<Int> = eventDao.getPendingReviewCount()
 
-    suspend fun startSession(vehicleLabel: String, routeLabel: String, sourceMode: String, startLocation: String? = null, operatorLabel: String? = null): String {
+    override suspend fun startSession(vehicleLabel: String, routeLabel: String, sourceMode: String, startLocation: String?, operatorLabel: String?): String {
         val sessionId = UUID.randomUUID().toString()
         sessionDao.insertSession(ScanSessionEntity(sessionId, vehicleLabel, routeLabel, System.currentTimeMillis(), modelVersion = modelVersion, appVersion = appVersion, sourceMode = sourceMode, startLocation = startLocation, operatorLabel = operatorLabel))
         return sessionId
     }
 
-    suspend fun updateSessionTelemetry(sessionId: String, distanceM: Float, validGpsFixCount: Int, totalAnalyzedFrames: Int): Int =
+    override suspend fun updateSessionTelemetry(sessionId: String, distanceM: Float, validGpsFixCount: Int, totalAnalyzedFrames: Int): Int =
         sessionDao.updateSessionTelemetry(sessionId, distanceM, validGpsFixCount, totalAnalyzedFrames)
 
     suspend fun finishSession(sessionId: String, stopLocation: String? = null): Int {
@@ -70,7 +70,7 @@ open class RoadInspectionRepository(
         else sessionDao.finishSession(sessionId, "COMPLETED", endedAt)
     }
 
-    suspend fun finishSessionWithTelemetry(sessionId: String, distanceM: Float, validGpsFixCount: Int, totalAnalyzedFrames: Int, stopLocation: String? = null) {
+    override suspend fun finishSessionWithTelemetry(sessionId: String, distanceM: Float, validGpsFixCount: Int, totalAnalyzedFrames: Int, stopLocation: String?) {
         runInTransaction {
             if (sessionDao.updateSessionTelemetry(sessionId, distanceM, validGpsFixCount, totalAnalyzedFrames) <= 0) {
                 throw IllegalStateException("Final telemetry write failed or rejected for $sessionId")
@@ -79,13 +79,13 @@ open class RoadInspectionRepository(
         }
     }
 
-    suspend fun updateSessionStatus(sessionId: String, status: String): Int = sessionDao.updateSessionStatus(sessionId, status)
+    override suspend fun updateSessionStatus(sessionId: String, status: String): Int = sessionDao.updateSessionStatus(sessionId, status)
 
-    suspend fun recordDetections(
+    override suspend fun recordDetections(
         sessionId: String, detections: List<RoadDetection>, timestampMs: Long,
-        lat: Double? = null, lon: Double? = null, accuracy: Float? = null,
-        evidencePath: String? = null, originalEvidencePath: String? = null,
-        gpsTimestampMs: Long? = null, gpsSnapshot: FrameGpsSnapshot? = null
+        lat: Double?, lon: Double?, accuracy: Float?,
+        evidencePath: String?, originalEvidencePath: String?,
+        gpsTimestampMs: Long?, gpsSnapshot: FrameGpsSnapshot?
     ) {
         if (detections.isEmpty()) return
         val evaluatedGps = GpsQualityHelper.resolveDetectionGps(gpsSnapshot, lat, lon, accuracy, gpsTimestampMs, timestampMs)
@@ -106,16 +106,16 @@ open class RoadInspectionRepository(
         }
     }
 
-    suspend fun updateReview(
+    override suspend fun updateReview(
         eventId: Long,
         status: String,
-        reviewerClass: String? = null,
-        notes: String? = null,
-        finalClassId: Int? = null,
-        reviewerLabel: String? = null,
-        reviewedAt: Long = System.currentTimeMillis(),
-        severity: String? = null,
-        clearSeverity: Boolean = false
+        reviewerClass: String?,
+        notes: String?,
+        finalClassId: Int?,
+        reviewerLabel: String?,
+        reviewedAt: Long,
+        severity: String?,
+        clearSeverity: Boolean
     ) {
         val normalizedStatus = ReviewStatus.requireValid(status)
         val normalizedSeverity = DefectSeverity.normalizeOrNull(severity)
@@ -138,12 +138,12 @@ open class RoadInspectionRepository(
         }
     }
 
-    suspend fun updateSeverity(
+    override suspend fun updateSeverity(
         eventId: Long,
         severity: String?,
-        reviewerLabel: String? = null,
-        note: String? = null,
-        reviewedAt: Long = System.currentTimeMillis()
+        reviewerLabel: String?,
+        note: String?,
+        reviewedAt: Long
     ) {
         val normalized = DefectSeverity.normalizeOrNull(severity)
         reviewMutex.withLock {
@@ -157,7 +157,7 @@ open class RoadInspectionRepository(
         }
     }
 
-    suspend fun deleteSession(sessionId: String) {
+    override suspend fun deleteSession(sessionId: String) {
         val filePaths = eventDao.getEventsForSessionOnce(sessionId).flatMap { listOfNotNull(it.evidencePath, it.originalEvidencePath) }
         reviewMutex.withLock {
             runInTransaction {
@@ -182,17 +182,17 @@ open class RoadInspectionRepository(
 
     private suspend fun <T> runInTransaction(block: suspend () -> T): T = if (database != null) database.withTransaction(block) else block()
 
-    suspend fun getFleetExportSnapshot(): ExportDataSnapshot = runInTransaction { ExportSnapshotLoader.loadFleet(sessionDao, eventDao, reviewActionDao, exportSnapshotDao) }
-    suspend fun getSessionExportSnapshot(sessionId: String): ExportDataSnapshot? = runInTransaction { ExportSnapshotLoader.loadSession(sessionId, sessionDao, eventDao, reviewActionDao) }
-    fun getAllSessions(): Flow<List<ScanSessionEntity>> = sessionDao.getAllSessions()
-    suspend fun getSessionById(sessionId: String): ScanSessionEntity? = sessionDao.getSessionById(sessionId)
+    override suspend fun getFleetExportSnapshot(): ExportDataSnapshot = runInTransaction { ExportSnapshotLoader.loadFleet(sessionDao, eventDao, reviewActionDao, exportSnapshotDao) }
+    override suspend fun getSessionExportSnapshot(sessionId: String): ExportDataSnapshot? = runInTransaction { ExportSnapshotLoader.loadSession(sessionId, sessionDao, eventDao, reviewActionDao) }
+    override fun getAllSessions(): Flow<List<ScanSessionEntity>> = sessionDao.getAllSessions()
+    override suspend fun getSessionById(sessionId: String): ScanSessionEntity? = sessionDao.getSessionById(sessionId)
     fun getEventsForSession(sessionId: String): Flow<List<DetectionEventEntity>> = eventDao.getEventsForSession(sessionId)
-    fun getAllEvents(): Flow<List<DetectionEventEntity>> = eventDao.getAllEvents()
+    override fun getAllEvents(): Flow<List<DetectionEventEntity>> = eventDao.getAllEvents()
     fun getEventsByReviewStatus(status: String): Flow<List<DetectionEventEntity>> = eventDao.getEventsByReviewStatus(ReviewStatus.requireValid(status))
-    fun getEventsByReviewStatus(status: ReviewStatus): Flow<List<DetectionEventEntity>> = eventDao.getEventsByReviewStatus(status.name)
-    fun getEventByIdFlow(eventId: Long): Flow<DetectionEventEntity?> = eventDao.getEventByIdFlow(eventId)
-    fun getReviewActionsForEvent(eventId: Long): Flow<List<ReviewActionEntity>> = reviewActionDao?.getActionsForEvent(eventId) ?: emptyFlow()
-    fun getAllReviewActions(): Flow<List<ReviewActionEntity>> = reviewActionDao?.getAllActions() ?: emptyFlow()
+    override fun getEventsByReviewStatus(status: ReviewStatus): Flow<List<DetectionEventEntity>> = eventDao.getEventsByReviewStatus(status.name)
+    override fun getEventByIdFlow(eventId: Long): Flow<DetectionEventEntity?> = eventDao.getEventByIdFlow(eventId)
+    override fun getReviewActionsForEvent(eventId: Long): Flow<List<ReviewActionEntity>> = reviewActionDao?.getActionsForEvent(eventId) ?: emptyFlow()
+    override fun getAllReviewActions(): Flow<List<ReviewActionEntity>> = reviewActionDao?.getAllActions() ?: emptyFlow()
     fun getAllClusters(): Flow<List<HazardClusterEntity>> = clusterDao?.getAllClusters() ?: emptyFlow()
     suspend fun getClusterById(clusterId: Long): HazardClusterEntity? = clusterDao?.getClusterById(clusterId)
 }

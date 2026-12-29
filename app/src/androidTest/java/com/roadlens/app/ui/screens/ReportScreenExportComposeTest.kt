@@ -1,7 +1,11 @@
 package com.roadlens.app.ui.screens
 
+import android.content.ContextWrapper
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalContext
 import androidx.room.Room
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -15,10 +19,12 @@ import com.roadlens.app.ui.viewmodel.ReportViewModel
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.io.IOException
 
 /**
@@ -219,6 +225,58 @@ class ReportScreenExportComposeTest {
             activityRule.scenario.onActivity { assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Dismiss")) }
             assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Export Failed"))
         } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun testReportScreen_defaultChooserHandoff_launchesChooserOnceAndRetainsCacheFile() {
+        lateinit var db: RoadLensDatabase
+        lateinit var exportDir: File
+        val capturedIntents = mutableListOf<Intent>()
+
+        activityRule.scenario.onActivity { activity ->
+            exportDir = File(activity.cacheDir, "exports").apply {
+                mkdirs()
+                listFiles()?.forEach { it.delete() }
+            }
+            db = Room.inMemoryDatabaseBuilder(activity, RoadLensDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+            runBlocking {
+                db.scanSessionDao().insertSession(
+                    ScanSessionEntity("rs-1", "Patrol-Chooser", "Route C", 1000L, 4000L, "COMPLETED")
+                )
+            }
+            val vm = ReportViewModel(RoadInspectionRepository(db))
+            val capturingContext = object : ContextWrapper(activity) {
+                override fun startActivity(intent: Intent?) {
+                    if (intent != null) capturedIntents.add(intent)
+                }
+            }
+            activity.setContent {
+                RoadLensTheme {
+                    CompositionLocalProvider(LocalContext provides capturingContext) {
+                        ReportScreen(viewModel = vm)
+                    }
+                }
+            }
+        }
+
+        try {
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Patrol-Chooser"))
+            activityRule.scenario.onActivity { assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export")) }
+            assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export as CSV"))
+            activityRule.scenario.onActivity { assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export as CSV")) }
+
+            assertTrue(ComposeSemanticsTestHelper.waitUntil { capturedIntents.isNotEmpty() })
+            assertEquals(1, capturedIntents.size)
+            assertEquals(Intent.ACTION_CHOOSER, capturedIntents.single().action)
+            val createdCsv = exportDir.listFiles()?.firstOrNull { it.name.endsWith(".csv") }
+            assertNotNull(createdCsv)
+            assertTrue(createdCsv!!.exists())
+        } finally {
+            exportDir.listFiles()?.forEach { it.delete() }
             db.close()
         }
     }

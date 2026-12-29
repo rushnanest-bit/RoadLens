@@ -92,5 +92,7 @@ data class PdfReportDocumentData(
     val operatorSummary: String = "",
     val inspectionWindowText: String = "",
     val telemetrySummary: String = "",
-    val auditEntries: List<PdfAuditEntry> = emptyList()
+    val auditEntries: List<PdfAuditEntry> = emptyList(),
+    val isDemo: Boolean = false,
+    val demoDisclosure: String = ""
 )

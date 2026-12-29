@@ -36,4 +36,17 @@ internal object VideoDefectTimelineHelper {
         timeline.sortBy { it.timestampMs }
         return timeline
     }
+
+    fun applyAnalyzedFrame(cur: VideoScanUiState, detections: List<RoadDetection>, frameTimeMs: Long): VideoScanUiState {
+        val timeline = mergeFrameDetections(cur.defectTimeline, detections, frameTimeMs)
+        val total = timeline.size
+        val status = if (detections.isEmpty()) {
+            if (total == 0) "Live: No defects currently in view." else "Live: No defects in view ($total total detected)."
+        } else "Live: ${detections.size} defect(s) in view ($total total detected)."
+        return cur.copy(
+            liveDetections = detections, defectTimeline = timeline,
+            cumulativePotholes = timeline.count { it.classIndex == 3 }, cumulativeCracks = timeline.count { it.classIndex != 3 },
+            totalFramesScanned = cur.totalFramesScanned + 1, statusMessage = status
+        )
+    }
 }

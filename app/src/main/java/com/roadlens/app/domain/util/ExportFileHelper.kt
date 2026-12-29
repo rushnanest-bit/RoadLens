@@ -5,14 +5,23 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Handles collision-resistant export file creation, stale cache cleanup, UTF-8 BOM CSV writing,
- * cleanup on failed writes, and FileProvider share intents with ClipData permission propagation.
- * Strictly under 150 lines per project engineering rules.
+ * cleanup on failed/cancelled exports, and FileProvider share intents with ClipData permission propagation.
+ * Strictly under 200 lines per project engineering rules.
  */
 object ExportFileHelper {
 
@@ -89,6 +98,48 @@ object ExportFileHelper {
         }
     }
 
+    internal suspend fun exportAndShareSafely(
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        isExportOwned: suspend () -> Boolean = { true },
+        isFileReadable: (File) -> Boolean = { it.exists() && it.isFile && it.canRead() },
+        deleteFile: (File) -> Boolean = { it.delete() },
+        writeExportFile: () -> File,
+        launchChooser: (File) -> Unit
+    ) {
+        val cleanedUp = AtomicBoolean(false)
+        var createdFile: File? = null
+
+        suspend fun cleanupCreatedFileOnce() {
+            val target = createdFile ?: return
+            if (!cleanedUp.compareAndSet(false, true)) return
+            withContext(NonCancellable + ioDispatcher) {
+                runCatching { deleteFile(target) }
+            }
+        }
+
+        suspend fun ensureExportActive() {
+            currentCoroutineContext().ensureActive()
+            if (!isExportOwned()) throw CancellationException("Export ownership invalidated.")
+        }
+
+        try {
+            ensureExportActive()
+            val file = withContext(ioDispatcher) {
+                ensureExportActive()
+                writeExportFile().also { createdFile = it }
+            }
+            ensureExportActive()
+            if (!isFileReadable(file)) {
+                throw IOException("Export file is missing or unreadable: ${file.name}")
+            }
+            ensureExportActive()
+            launchChooser(file)
+        } catch (t: Throwable) {
+            cleanupCreatedFileOnce()
+            throw t
+        }
+    }
+
     fun shareExportFile(
         context: Context,
         file: File,
@@ -96,6 +147,9 @@ object ExportFileHelper {
         subject: String,
         chooserTitle: String
     ) {
+        if (!file.exists() || !file.isFile || !file.canRead()) {
+            throw IOException("Export file is missing or unreadable: ${file.name}")
+        }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = mimeType

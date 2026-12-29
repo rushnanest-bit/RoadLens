@@ -40,10 +40,8 @@ object SessionOriginalImagesZipExporter {
     private const val ENTRY_FOLDER = "original/"
     private const val BUFFER_SIZE_BYTES = 8192
 
-    fun buildZipFileName(sessionId: String): String {
-        val safeId = sessionId.trim().replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "session" }
-        return "RoadLens_Session_${safeId}_original_images.zip"
-    }
+    fun buildZipFileName(sessionId: String, isDemo: Boolean = false): String =
+        DemoExportLabeling.zipFileName(sessionId, isDemo)
 
     fun formatSuccessMessage(result: SessionZipExportResult): String {
         val countLabel = if (result.exportedCount == 1) "1 original image" else "${result.exportedCount} original images"
@@ -104,6 +102,20 @@ object SessionOriginalImagesZipExporter {
         prepared: PreparedOriginalImages,
         outputStream: OutputStream,
         checkCancelled: () -> Unit = {}
+    ): Int = writePreparedZip(
+        prepared = prepared,
+        outputStream = outputStream,
+        isDemo = false,
+        sessionId = "",
+        checkCancelled = checkCancelled
+    )
+
+    fun writePreparedZip(
+        prepared: PreparedOriginalImages,
+        outputStream: OutputStream,
+        isDemo: Boolean,
+        sessionId: String = "",
+        checkCancelled: () -> Unit = {}
     ): Int {
         val buffer = ByteArray(BUFFER_SIZE_BYTES)
         val zipOut = ZipOutputStream(BufferedOutputStream(outputStream))
@@ -133,6 +145,15 @@ object SessionOriginalImagesZipExporter {
 
         if (exportedCount == 0) {
             throw IllegalStateException(formatNoImagesError(prepared.validFiles.size + prepared.skippedCount))
+        }
+        if (isDemo) {
+            checkCancelled()
+            zipOut.putNextEntry(ZipEntry(DemoExportLabeling.DEMO_README_ENTRY_NAME))
+            try {
+                zipOut.write(DemoExportLabeling.buildZipDemoReadme(sessionId).toByteArray(Charsets.UTF_8))
+            } finally {
+                zipOut.closeEntry()
+            }
         }
         zipOut.finish()
         zipOut.flush()

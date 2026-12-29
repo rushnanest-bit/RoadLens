@@ -24,7 +24,8 @@ object ReportPdfFormatter {
         events: List<DetectionEventEntity>,
         reviewActions: List<ReviewActionEntity> = emptyList(),
         targetSession: ScanSessionEntity? = null,
-        generatedAtMs: Long = System.currentTimeMillis()
+        generatedAtMs: Long = System.currentTimeMillis(),
+        isDemo: Boolean = false
     ): PdfReportDocumentData {
         val formatter = dateFormatThreadLocal.get() ?: SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         val scopedSessions = if (targetSession != null) listOf(targetSession) else sessions
@@ -119,12 +120,18 @@ object ReportPdfFormatter {
             "GPS Fixes: $totalGpsFixes"
         )
 
-        val title = if (targetSession != null) "RoadLens Session Inspection Report" else "RoadLens Fleet Inspection Report"
+        val title = when {
+            isDemo && targetSession != null -> "RoadLens Demo Session Inspection Report"
+            isDemo -> "RoadLens Demo Fleet Inspection Report"
+            targetSession != null -> "RoadLens Session Inspection Report"
+            else -> "RoadLens Fleet Inspection Report"
+        }
         val subtitle = if (targetSession != null) {
             "Vehicle: ${targetSession.vehicleLabel} | Route: ${targetSession.routeLabel}"
         } else {
             "Consolidated Inspection & Review Audit Summary"
         }
+        val demoDisclosure = if (isDemo) DemoExportLabeling.DEMO_DISCLOSURE else ""
 
         return PdfReportDocumentData(
             title = title,
@@ -137,7 +144,9 @@ object ReportPdfFormatter {
             operatorSummary = operatorSummary,
             inspectionWindowText = inspectionWindowText,
             telemetrySummary = telemetryParts.joinToString(" | "),
-            auditEntries = auditEntries
+            auditEntries = auditEntries,
+            isDemo = isDemo,
+            demoDisclosure = demoDisclosure
         )
     }
 }

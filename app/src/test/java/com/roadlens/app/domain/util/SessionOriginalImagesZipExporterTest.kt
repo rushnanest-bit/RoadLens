@@ -190,9 +190,187 @@ class SessionOriginalImagesZipExporterTest {
     fun zipFileNameAndMessages_formatExpectedStrings() {
         assertEquals("RoadLens_Session_abc-123_original_images.zip", SessionOriginalImagesZipExporter.buildZipFileName("abc-123"))
         assertEquals("RoadLens_Session_a_b_original_images.zip", SessionOriginalImagesZipExporter.buildZipFileName("a/b"))
+        assertEquals("RoadLens_DEMO_Session_abc-123_original_images.zip", SessionOriginalImagesZipExporter.buildZipFileName("abc-123", isDemo = true))
+        assertEquals("RoadLens_DEMO_Session_a_b_original_images.zip", SessionOriginalImagesZipExporter.buildZipFileName("a/b", isDemo = true))
         assertEquals(
             "Saved 2 original images to Downloads/RoadLens/out.zip. (1 missing or invalid image skipped.)",
             SessionOriginalImagesZipExporter.formatSuccessMessage(SessionZipExportResult("out.zip", 2, 1))
         )
+    }
+
+    @Test
+    fun demoZip_writesRootDemoReadmeOnlyWhenValidImagesExist_andKeepsImageCountAndBytesUnchanged() {
+        val dir = tempFolder.newFolder("sess-demo-zip")
+        val rawBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 11, 22, 33, 44)
+        val valid = fakeJpeg(dir, "orig_demo_1.jpg", rawBytes)
+        val events = listOf(
+            event(1L, "demo-zip-1", valid.absolutePath, reviewStatus = "CONFIRMED"),
+            event(2L, "demo-zip-1", "/does/not/exist.jpg", reviewStatus = "PENDING")
+        )
+
+        val prepared = SessionOriginalImagesZipExporter.prepare("demo-zip-1", events, jpegHeaderValidator)
+        assertEquals(1, prepared.validFiles.size)
+        assertEquals(1, prepared.skippedCount)
+
+        // LIVE archive contains only original/ entry and no DEMO_README.txt
+        val liveOut = ByteArrayOutputStream()
+        val liveCount = SessionOriginalImagesZipExporter.writePreparedZip(prepared, liveOut, isDemo = false, sessionId = "demo-zip-1")
+        assertEquals(1, liveCount)
+        assertEquals(setOf("original/orig_demo_1.jpg"), readZipEntries(liveOut.toByteArray()).keys)
+
+        // DEMO archive includes root DEMO_README.txt without changing exportedCount or image bytes
+        val demoOut = ByteArrayOutputStream()
+        val demoCount = SessionOriginalImagesZipExporter.writePreparedZip(prepared, demoOut, isDemo = true, sessionId = "demo-zip-1")
+        assertEquals(1, demoCount)
+
+        val demoEntries = readZipEntries(demoOut.toByteArray())
+        assertEquals(setOf("original/orig_demo_1.jpg", "DEMO_README.txt"), demoEntries.keys)
+        assertArrayEquals(rawBytes, demoEntries["original/orig_demo_1.jpg"])
+        val readmeText = String(demoEntries.getValue("DEMO_README.txt"), Charsets.UTF_8)
+        assertTrue(readmeText.contains("DEMONSTRATION DATA"))
+        assertTrue(readmeText.contains("not official"))
+        assertTrue(readmeText.contains("demo-zip-1"))
+
+        val msg = SessionOriginalImagesZipExporter.formatSuccessMessage(
+            SessionZipExportResult(SessionOriginalImagesZipExporter.buildZipFileName("demo-zip-1", isDemo = true), demoCount, prepared.skippedCount)
+        )
+        assertEquals(
+            "Saved 1 original image to Downloads/RoadLens/RoadLens_DEMO_Session_demo-zip-1_original_images.zip. (1 missing or invalid image skipped.)",
+            msg
+        )
+
+        // If valid images vanish before write, Demo ZIP must fail and NOT emit a README-only archive
+        assertTrue(valid.delete())
+        val emptyOut = ByteArrayOutputStream()
+        var threw = false
+        try {
+            SessionOriginalImagesZipExporter.writePreparedZip(prepared, emptyOut, isDemo = true, sessionId = "demo-zip-1")
+        } catch (_: IllegalStateException) {
+            threw = true
+        }
+        assertTrue(threw)
+        assertEquals(0, emptyOut.size())
+    }
+
+    @Test
+    fun writePreparedZip_preservesLegacyThreeArgPositionalCall() {
+        val dir = tempFolder.newFolder("sess-pos-compat")
+        val rawBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 5, 6, 7)
+        val f1 = fakeJpeg(dir, "orig_pos.jpg", rawBytes)
+        val prepared = SessionOriginalImagesZipExporter.prepare("s-pos", listOf(event(1L, "s-pos", f1.absolutePath)), jpegHeaderValidator)
+
+        var checkInvocations = 0
+        val positionalCallback: () -> Unit = { checkInvocations++ }
+        val zipOut = ByteArrayOutputStream()
+        val count = SessionOriginalImagesZipExporter.writePreparedZip(prepared, zipOut, positionalCallback)
+        assertEquals(1, count)
+        assertTrue(checkInvocations >= 3)
+        val entries = readZipEntries(zipOut.toByteArray())
+        assertEquals(setOf("original/orig_pos.jpg"), entries.keys)
+        assertArrayEquals(rawBytes, entries["original/orig_pos.jpg"])
+
+        val cancellingCallback: () -> Unit = { throw CancellationException("positional cancel") }
+        var caughtCancel: Throwable? = null
+        try {
+            SessionOriginalImagesZipExporter.writePreparedZip(prepared, ByteArrayOutputStream(), cancellingCallback)
+        } catch (t: Throwable) {
+            caughtCancel = t
+        }
+        assertTrue(caughtCancel is CancellationException)
+    }
+
+    @Test
+    fun demoZip_cancellationAtReadmeCheckpoint_propagatesLeavesNoPublishedZipAndPreservesLiveBehavior() {
+        val dir = tempFolder.newFolder("sess-readme-cancel")
+        val rawBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 12, 34, 56, 78)
+        val imgFile = fakeJpeg(dir, "orig_readme_cancel.jpg", rawBytes)
+        val prepared = SessionOriginalImagesZipExporter.prepare(
+            "demo-readme-cancel",
+            listOf(event(1L, "demo-readme-cancel", imgFile.absolutePath)),
+            jpegHeaderValidator
+        )
+
+        val pendingDir = tempFolder.newFolder("pending_downloads")
+        val publishedDir = tempFolder.newFolder("published_downloads")
+
+        fun writeTransactionalZip(fileName: String, writeZip: (java.io.OutputStream) -> Unit) {
+            val pending = File(pendingDir, "$fileName.pending")
+            try {
+                pending.outputStream().use { out ->
+                    writeZip(out)
+                    out.flush()
+                }
+                val published = File(publishedDir, fileName)
+                check(pending.renameTo(published))
+            } catch (t: Throwable) {
+                pending.delete()
+                throw t
+            }
+        }
+
+        // For 1 small image (<8KB), checkCancelled runs 3 times during image streaming and 4th time right before DEMO_README.txt
+        var checkCalls = 0
+        var cancelException: Throwable? = null
+        try {
+            writeTransactionalZip(SessionOriginalImagesZipExporter.buildZipFileName("demo-readme-cancel", isDemo = true)) { out ->
+                SessionOriginalImagesZipExporter.writePreparedZip(
+                    prepared = prepared,
+                    outputStream = out,
+                    isDemo = true,
+                    sessionId = "demo-readme-cancel"
+                ) {
+                    if (++checkCalls == 4) {
+                        throw CancellationException("Cancelled at DEMO_README.txt checkpoint")
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            cancelException = t
+        }
+
+        assertTrue(cancelException is CancellationException)
+        assertEquals(4, checkCalls)
+        assertTrue("Pending file must be cleaned up on README cancellation", pendingDir.listFiles().orEmpty().isEmpty())
+        assertTrue("No partial archive may be published", publishedDir.listFiles().orEmpty().isEmpty())
+        assertArrayEquals("Original image bytes must remain untouched", rawBytes, imgFile.readBytes())
+
+        // Verify partial ZIP buffer did not write DEMO_README.txt or complete central directory when cancelled at check 4
+        var partialChecks = 0
+        val partialBuffer = ByteArrayOutputStream()
+        runCatching {
+            SessionOriginalImagesZipExporter.writePreparedZip(prepared, partialBuffer, isDemo = true, sessionId = "demo-readme-cancel") {
+                if (++partialChecks == 4) throw CancellationException("Cancelled at DEMO_README.txt")
+            }
+        }
+        assertFalse(partialBuffer.toString(Charsets.UTF_8.name()).contains("DEMO_README.txt"))
+
+        // LIVE ZIP with identical check threshold completes normally (only 3 checks, no DEMO_README.txt)
+        var liveChecks = 0
+        val liveZipName = SessionOriginalImagesZipExporter.buildZipFileName("demo-readme-cancel", isDemo = false)
+        writeTransactionalZip(liveZipName) { out ->
+            val liveCount = SessionOriginalImagesZipExporter.writePreparedZip(
+                prepared = prepared,
+                outputStream = out,
+                isDemo = false,
+                sessionId = "demo-readme-cancel"
+            ) {
+                if (++liveChecks == 4) throw CancellationException("Should not hit 4th check in LIVE")
+            }
+            assertEquals(1, liveCount)
+        }
+        assertEquals(3, liveChecks)
+        val publishedLive = File(publishedDir, liveZipName)
+        assertTrue(publishedLive.exists())
+        val liveEntries = readZipEntries(publishedLive.readBytes())
+        assertEquals(setOf("original/orig_readme_cancel.jpg"), liveEntries.keys)
+        assertArrayEquals(rawBytes, liveEntries["original/orig_readme_cancel.jpg"])
+
+        // Uncancelled DEMO ZIP succeeds normally with exportedCount == 1 and DEMO_README.txt
+        val demoZipOut = ByteArrayOutputStream()
+        val demoCount = SessionOriginalImagesZipExporter.writePreparedZip(prepared, demoZipOut, isDemo = true, sessionId = "demo-readme-cancel")
+        assertEquals(1, demoCount)
+        val demoEntries = readZipEntries(demoZipOut.toByteArray())
+        assertEquals(setOf("original/orig_readme_cancel.jpg", "DEMO_README.txt"), demoEntries.keys)
+        assertArrayEquals(rawBytes, demoEntries["original/orig_readme_cancel.jpg"])
     }
 }

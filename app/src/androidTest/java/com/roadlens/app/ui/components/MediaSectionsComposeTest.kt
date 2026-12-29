@@ -124,7 +124,7 @@ class MediaSectionsComposeTest {
         activityRule.scenario.onActivity { activity ->
             val db = RoadLensDatabase.getInstance(activity)
             val repo = RoadInspectionRepository(db)
-            viewModel = ScanViewModel(fakeDetector, repo)
+            viewModel = ScanViewModel.createForDatasetLabTesting(fakeDetector, repo)
             viewModel.selectVideo(Uri.EMPTY)
 
             activity.setContent {

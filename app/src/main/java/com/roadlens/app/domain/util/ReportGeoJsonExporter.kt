@@ -20,7 +20,8 @@ object ReportGeoJsonExporter {
         sessions: List<ScanSessionEntity>,
         events: List<DetectionEventEntity>,
         reviewActions: List<ReviewActionEntity> = emptyList(),
-        targetSession: ScanSessionEntity? = null
+        targetSession: ScanSessionEntity? = null,
+        isDemo: Boolean = false
     ): String {
         val scopedSessions = if (targetSession != null) listOf(targetSession) else sessions
         val scopedEvents = if (targetSession != null) {
@@ -32,12 +33,20 @@ object ReportGeoJsonExporter {
         val actionsByEvent = reviewActions.groupBy { it.eventId }
 
         val sb = StringBuilder(256 + scopedEvents.size * 384)
-        sb.append("{\"type\":\"FeatureCollection\",\"features\":[")
+        sb.append("{\"type\":\"FeatureCollection\"")
+        if (isDemo) {
+            sb.append(",\"metadata\":{")
+            appendPropString(sb, "data_mode", DemoExportLabeling.DEMO_MODE_CODE, first = true)
+            appendPropBool(sb, "is_demonstration_data", true)
+            appendPropString(sb, "disclosure", DemoExportLabeling.DEMO_DISCLOSURE)
+            sb.append('}')
+        }
+        sb.append(",\"features\":[")
         scopedEvents.forEachIndexed { index, event ->
             if (index > 0) sb.append(',')
             val session = sessionMap[event.sessionId]
             val eventActions = actionsByEvent[event.eventId].orEmpty()
-            appendFeature(sb, event, session, eventActions)
+            appendFeature(sb, event, session, eventActions, isDemo)
         }
         sb.append("]}")
         return sb.toString()
@@ -46,12 +55,14 @@ object ReportGeoJsonExporter {
     fun generateSessionGeoJson(
         session: ScanSessionEntity,
         events: List<DetectionEventEntity>,
-        reviewActions: List<ReviewActionEntity> = emptyList()
+        reviewActions: List<ReviewActionEntity> = emptyList(),
+        isDemo: Boolean = false
     ): String = generateGeoJson(
         sessions = listOf(session),
         events = events,
         reviewActions = reviewActions,
-        targetSession = session
+        targetSession = session,
+        isDemo = isDemo
     )
 
     fun exportGeoJsonFile(
@@ -83,9 +94,11 @@ object ReportGeoJsonExporter {
         sb: StringBuilder,
         event: DetectionEventEntity,
         session: ScanSessionEntity?,
-        eventActions: List<ReviewActionEntity>
+        eventActions: List<ReviewActionEntity>,
+        isDemo: Boolean
     ) {
-        val hasValidGps = event.locationSource == "GPS" &&
+        val isFixture = isDemo && event.locationSource.trim() == DemoExportLabeling.PROVENANCE_DEMO_FIXTURE
+        val hasValidCoords = (event.locationSource == "GPS" || isFixture) &&
             GpsQualityHelper.areCoordinatesValid(event.latitude, event.longitude)
         val reviewDetails = EvidenceReviewSummaryHelper.build(event, eventActions)
         val capturedAtIso = if (event.capturedAt > 0L) JsonWriterHelper.formatIsoUtc(event.capturedAt) else null
@@ -94,7 +107,7 @@ object ReportGeoJsonExporter {
         sb.append("{\"type\":\"Feature\",\"id\":")
         sb.append(event.eventId)
         sb.append(",\"geometry\":")
-        if (hasValidGps) {
+        if (hasValidCoords) {
             sb.append("{\"type\":\"Point\",\"coordinates\":[")
             sb.append(JsonWriterHelper.normalizeZero(event.longitude!!))
             sb.append(',')
@@ -133,8 +146,20 @@ object ReportGeoJsonExporter {
         appendPropInt(sb, "audit_action_count", eventActions.size)
         appendPropLong(sb, "cluster_id", event.clusterId)
         appendPropInt(sb, "observation_count", event.observationCount)
+        if (isDemo) {
+            appendPropBool(sb, "is_demonstration", true)
+            appendPropString(sb, "data_mode", DemoExportLabeling.DEMO_MODE_CODE)
+            appendPropString(sb, "data_provenance", resolveDemoProvenance(event))
+        }
         sb.append("}}")
     }
+
+    private fun resolveDemoProvenance(event: DetectionEventEntity): String? =
+        if (event.locationSource.trim() == DemoExportLabeling.PROVENANCE_DEMO_FIXTURE) {
+            DemoExportLabeling.PROVENANCE_DEMO_FIXTURE
+        } else {
+            null
+        }
 
     private fun appendPropString(
         sb: StringBuilder,

@@ -44,7 +44,8 @@ import org.maplibre.android.maps.MapView
 fun HazardMapScreen(
     viewModel: MapViewModel,
     modifier: Modifier = Modifier,
-    onReviewDefect: ((Long) -> Unit)? = null
+    onReviewDefect: ((Long) -> Unit)? = null,
+    isDemoMode: Boolean = false
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -180,7 +181,7 @@ fun HazardMapScreen(
             shape = CircleShape,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = 20.dp)
+                .padding(end = 16.dp, bottom = if (isDemoMode) 84.dp else 20.dp)
         ) {
             Text("⌖", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
         }

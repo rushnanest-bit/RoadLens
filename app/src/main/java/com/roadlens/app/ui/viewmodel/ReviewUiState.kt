@@ -46,7 +46,24 @@ data class ReviewUiState(
     val isSaving: Boolean = false,
     val errorMessage: String? = null,
     val feedbackMessage: String? = null
-)
+) {
+    internal fun resetForGenerationSwitch(): ReviewUiState = copy(
+        queue = emptyList(),
+        pendingCount = 0,
+        confirmedCount = 0,
+        dismissedCount = 0,
+        selectedEvent = null,
+        selectedSession = null,
+        sameFrameDetections = emptyList(),
+        auditHistory = emptyList(),
+        isQueueLoading = true,
+        isDetailLoading = false,
+        isAuditLoading = false,
+        isSaving = false,
+        errorMessage = null,
+        feedbackMessage = null
+    )
+}
 
 /**
  * Pure filtering, newest-first ordering, and same-frame sibling resolution helpers for ReviewViewModel.
@@ -92,3 +109,36 @@ internal object ReviewQueueHelper {
         else -> null
     }
 }
+
+internal data class GenerationEventKey(val generationId: Long, val eventId: Long)
+
+internal data class GenerationSelection(val generationId: Long, val eventId: Long?)
+
+internal data class GenerationEventsSnapshot(
+    val generationId: Long,
+    val events: List<DetectionEventEntity>? = null
+)
+
+internal data class ReviewSelectionSnapshot(
+    val requestedId: Long?,
+    val event: DetectionEventEntity?,
+    val session: ScanSessionEntity?,
+    val sameFrame: List<DetectionEventEntity>
+)
+
+internal data class ReviewQueuePayload(
+    val filters: Triple<ReviewFilter, RoadDefectClass?, DefectSeverity?>,
+    val result: Result<List<DetectionEventEntity>>
+)
+
+internal data class ReviewSelectionPayload(
+    val selGen: Long,
+    val requestedId: Long?,
+    val result: Result<ReviewSelectionSnapshot>
+)
+
+internal data class ReviewAuditPayload(
+    val selGen: Long,
+    val requestedId: Long?,
+    val result: Result<List<ReviewActionEntity>>
+)

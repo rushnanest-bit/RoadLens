@@ -25,13 +25,20 @@ object ReportExportHelper {
     fun generateCsv(
         sessions: List<ScanSessionEntity>,
         events: List<DetectionEventEntity>,
-        reviewActions: List<ReviewActionEntity> = emptyList()
+        reviewActions: List<ReviewActionEntity> = emptyList(),
+        isDemo: Boolean = false
     ): String {
         val sb = StringBuilder()
         val sessionMap = sessions.associateBy { it.sessionId }
         val eventsBySession = events.groupBy { it.sessionId }
         val actionsByEvent = reviewActions.groupBy { it.eventId }
 
+        if (isDemo) {
+            sb.append("ROADLENS DEMONSTRATION EXPORT").append('\n')
+            sb.append("Data Mode,").append(CsvSessionSummaryFormatter.escapeUntrustedText(DemoExportLabeling.DEMO_MODE_CODE)).append('\n')
+            sb.append("Disclosure,").append(CsvSessionSummaryFormatter.escapeUntrustedText(DemoExportLabeling.DEMO_DISCLOSURE)).append('\n')
+            sb.append('\n')
+        }
         CsvSessionSummaryFormatter.appendSessionSummarySection(sb, sessions, eventsBySession)
         sb.append(CsvSessionSummaryFormatter.SECTION_2_TITLE).append('\n')
         sb.append(CSV_HEADER)
@@ -92,16 +99,20 @@ object ReportExportHelper {
     fun generateSessionCsv(
         session: ScanSessionEntity,
         events: List<DetectionEventEntity>,
-        reviewActions: List<ReviewActionEntity> = emptyList()
+        reviewActions: List<ReviewActionEntity> = emptyList(),
+        isDemo: Boolean = false
     ): String = generateCsv(
         sessions = listOf(session),
         events = events.filter { it.sessionId == session.sessionId },
-        reviewActions = reviewActions
+        reviewActions = reviewActions,
+        isDemo = isDemo
     )
 
-    fun sessionFilePrefix(session: ScanSessionEntity): String = "roadlens_session_${session.sessionId}"
+    fun sessionFilePrefix(session: ScanSessionEntity, isDemo: Boolean = false): String =
+        DemoExportLabeling.sessionFilePrefix(session.sessionId, isDemo)
 
-    fun sessionShareSubject(session: ScanSessionEntity): String = "RoadLens Session Report - ${session.vehicleLabel}"
+    fun sessionShareSubject(session: ScanSessionEntity, isDemo: Boolean = false): String =
+        DemoExportLabeling.sessionShareSubject(session.vehicleLabel, isDemo)
 
     fun exportCsvFile(
         context: Context,

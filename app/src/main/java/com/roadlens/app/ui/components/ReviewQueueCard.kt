@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.roadlens.app.data.local.entity.DetectionEventEntity
 import com.roadlens.app.domain.model.DefectSeverity
 import com.roadlens.app.domain.model.ReviewStatus
+import com.roadlens.app.domain.util.GpsQualityHelper
 import com.roadlens.app.domain.util.effectiveClassId
 import com.roadlens.app.domain.util.effectiveClassName
 import com.roadlens.app.domain.util.isRelabelled
@@ -66,10 +67,16 @@ fun ReviewQueueCard(
     val formattedDate = remember(event.capturedAt) {
         SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(event.capturedAt))
     }
-    val gpsLabel = remember(event.latitude, event.longitude) {
-        if (event.latitude != null && event.longitude != null) {
-            String.format(Locale.US, "GPS %.4f, %.4f", event.latitude, event.longitude)
-        } else "GPS unavailable"
+    val locationSource = event.locationSource.trim().ifBlank { "UNLOCATED" }
+    val hasDisplayableCoords = remember(event.latitude, event.longitude, locationSource) {
+        locationSource != "UNLOCATED" && GpsQualityHelper.areCoordinatesValid(event.latitude, event.longitude)
+    }
+    val locationLabel = remember(event.latitude, event.longitude, locationSource, hasDisplayableCoords) {
+        if (hasDisplayableCoords) {
+            String.format(Locale.US, "%s %.4f, %.4f", locationSource, event.latitude, event.longitude)
+        } else {
+            "Location unavailable ($locationSource)"
+        }
     }
 
     Surface(
@@ -126,8 +133,8 @@ fun ReviewQueueCard(
                 Text(text = formattedDate, color = Color(0xFF6B7280), fontSize = 11.sp)
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = gpsLabel,
-                    color = if (event.latitude != null && event.longitude != null) Color(0xFF0F766E) else Color(0xFF94A3B8),
+                    text = locationLabel,
+                    color = if (hasDisplayableCoords) Color(0xFF0F766E) else Color(0xFF94A3B8),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
                 )

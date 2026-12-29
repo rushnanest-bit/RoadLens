@@ -110,7 +110,7 @@ class ScanningSectionsComposeTest {
         activityRule.scenario.onActivity { activity ->
             val db = RoadLensDatabase.getInstance(activity)
             val repo = RoadInspectionRepository(db)
-            scanViewModel = ScanViewModel(fakeDetector, repo)
+            scanViewModel = ScanViewModel.createForDatasetLabTesting(fakeDetector, repo)
 
             activity.setContent {
                 val state by scanViewModel.uiState.collectAsState()

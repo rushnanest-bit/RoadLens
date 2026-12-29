@@ -4,8 +4,8 @@ import com.roadlens.app.data.local.dao.DetectionEventDao
 import com.roadlens.app.data.local.dao.HazardClusterDao
 import com.roadlens.app.data.local.entity.DetectionEventEntity
 import com.roadlens.app.data.local.entity.HazardClusterEntity
-import com.roadlens.app.domain.util.GeoDistanceHelper
 import com.roadlens.app.domain.util.HazardTriageEvaluator
+import com.roadlens.app.domain.util.SpatialClusterHelper
 
 /**
  * Spatial hazard clustering (25 m default radius), repeat-pass counting,
@@ -14,13 +14,14 @@ import com.roadlens.app.domain.util.HazardTriageEvaluator
  */
 internal class HazardClusteringEngine(
     private val eventDao: DetectionEventDao,
-    private val clusterDao: HazardClusterDao
+    private val clusterDao: HazardClusterDao,
+    private val allowDemoFixture: Boolean = false
 ) {
 
     suspend fun clusterUnassignedForSession(sessionId: String, radiusMeters: Double = DEFAULT_CLUSTER_RADIUS_METERS) {
-        val unclustered = eventDao.getEventsForSessionOnce(sessionId)
-            .filter { it.clusterId == null && isClusterEligible(it) }
-            .sortedWith(compareBy<DetectionEventEntity> { it.capturedAt }.thenBy { it.eventId })
+        val unclustered = SpatialClusterHelper.sortForDeterministicClustering(
+            eventDao.getEventsForSessionOnce(sessionId).filter { it.clusterId == null && isEligible(it) }
+        )
         if (unclustered.isEmpty()) return
         val clusters = clusterDao.getAllClustersOnce().toMutableList()
         for (event in unclustered) assignEventToCluster(event, clusters, radiusMeters)
@@ -29,7 +30,7 @@ internal class HazardClusteringEngine(
     suspend fun reconcileEventAfterChange(eventId: Long, radiusMeters: Double = DEFAULT_CLUSTER_RADIUS_METERS) {
         val event = eventDao.getEventById(eventId) ?: return
         val oldClusterId = event.clusterId
-        if (!isClusterEligible(event)) {
+        if (!isEligible(event)) {
             if (oldClusterId != null) {
                 eventDao.updateClusterAssignment(eventId, null, 1)
                 recalculateCluster(oldClusterId)
@@ -69,12 +70,12 @@ internal class HazardClusteringEngine(
 
     suspend fun splitCluster(clusterId: Long, eventIdsToMove: List<Long>): Long? {
         val existing = clusterDao.getClusterById(clusterId) ?: return null
-        val activeEvents = eventDao.getEventsForClusterOnce(clusterId).filter(::isClusterEligible)
+        val activeEvents = eventDao.getEventsForClusterOnce(clusterId).filter(::isEligible)
         val moveSet = eventIdsToMove.toSet()
         val toMove = activeEvents.filter { it.eventId in moveSet }
         val toKeep = activeEvents.filterNot { it.eventId in moveSet }
         require(toMove.isNotEmpty() && toKeep.isNotEmpty()) { "Split requires at least 1 event in both the original and new cluster" }
-        val newClusterId = clusterDao.insertCluster(buildClusterEntity(0L, existing.damageClass, toMove))
+        val newClusterId = clusterDao.insertCluster(SpatialClusterHelper.buildClusterEntity(0L, existing.damageClass, toMove))
         for (ev in toMove) eventDao.updateClusterAssignment(ev.eventId, newClusterId, toMove.size)
         recalculateCluster(clusterId)
         return newClusterId
@@ -86,22 +87,18 @@ internal class HazardClusteringEngine(
             if (event.clusterId != null || event.observationCount != 1) eventDao.updateClusterAssignment(event.eventId, null, 1)
         }
         clusterDao.deleteAllClusters()
-        val eligible = allEvents.filter(::isClusterEligible).sortedWith(compareBy<DetectionEventEntity> { it.capturedAt }.thenBy { it.eventId })
+        val eligible = SpatialClusterHelper.sortForDeterministicClustering(allEvents.filter(::isEligible))
         val clusters = mutableListOf<HazardClusterEntity>()
         for (event in eligible) assignEventToCluster(event.copy(clusterId = null, observationCount = 1), clusters, radiusMeters)
         return clusterDao.getAllClustersOnce()
     }
 
     private suspend fun assignEventToCluster(event: DetectionEventEntity, clusters: MutableList<HazardClusterEntity>, radiusMeters: Double) {
-        val lat = event.latitude ?: return
-        val lon = event.longitude ?: return
+        if (!isEligible(event)) return
         val damageClass = HazardTriageEvaluator.canonicalDamageClass(event)
-        val nearest = clusters.filter { it.damageClass == damageClass }
-            .map { it to GeoDistanceHelper.haversineMeters(lat, lon, it.centroidLat, it.centroidLon) }
-            .filter { (_, distance) -> distance <= radiusMeters }
-            .minByOrNull { (_, distance) -> distance }?.first
+        val nearest = SpatialClusterHelper.findNearestCluster(event, clusters, radiusMeters)
         if (nearest == null) {
-            val createdId = clusterDao.insertCluster(buildClusterEntity(0L, damageClass, listOf(event)))
+            val createdId = clusterDao.insertCluster(SpatialClusterHelper.buildClusterEntity(0L, damageClass, listOf(event)))
             eventDao.updateClusterAssignment(event.eventId, createdId, 1)
             clusterDao.getClusterById(createdId)?.let { clusters.add(it) }
         } else {
@@ -114,12 +111,12 @@ internal class HazardClusteringEngine(
 
     private suspend fun recalculateCluster(clusterId: Long): HazardClusterEntity? {
         val existing = clusterDao.getClusterById(clusterId) ?: return null
-        val activeEvents = eventDao.getEventsForClusterOnce(clusterId).filter(::isClusterEligible)
+        val activeEvents = eventDao.getEventsForClusterOnce(clusterId).filter(::isEligible)
         if (activeEvents.isEmpty()) {
             clusterDao.deleteClusterById(clusterId)
             return null
         }
-        val updated = buildClusterEntity(clusterId, existing.damageClass, activeEvents)
+        val updated = SpatialClusterHelper.buildClusterEntity(clusterId, existing.damageClass, activeEvents)
         clusterDao.updateCluster(updated)
         for (ev in activeEvents) {
             if (ev.observationCount != updated.eventCount) eventDao.updateClusterAssignment(ev.eventId, clusterId, updated.eventCount)
@@ -127,25 +124,13 @@ internal class HazardClusteringEngine(
         return updated
     }
 
-    private fun buildClusterEntity(clusterId: Long, damageClass: String, activeEvents: List<DetectionEventEntity>): HazardClusterEntity {
-        val triage = HazardTriageEvaluator.evaluate(damageClass, activeEvents)
-        return HazardClusterEntity(
-            clusterId = clusterId,
-            centroidLat = activeEvents.mapNotNull { it.latitude }.average(),
-            centroidLon = activeEvents.mapNotNull { it.longitude }.average(),
-            damageClass = damageClass,
-            firstSeenAt = activeEvents.minOf { it.capturedAt },
-            lastSeenAt = activeEvents.maxOf { it.capturedAt },
-            eventCount = activeEvents.size,
-            distinctSessionCount = activeEvents.map { it.sessionId }.distinct().size,
-            triageLevel = triage.level
-        )
-    }
+    private fun isEligible(event: DetectionEventEntity): Boolean =
+        SpatialClusterHelper.isClusterEligible(event, allowDemoFixture)
 
     companion object {
-        const val DEFAULT_CLUSTER_RADIUS_METERS = 25.0
+        const val DEFAULT_CLUSTER_RADIUS_METERS = SpatialClusterHelper.DEFAULT_CLUSTER_RADIUS_METERS
 
-        fun isClusterEligible(event: DetectionEventEntity): Boolean =
-            event.locationSource == "GPS" && event.latitude != null && event.longitude != null && event.reviewStatus != "DISMISSED"
+        fun isClusterEligible(event: DetectionEventEntity, allowDemoFixture: Boolean = false): Boolean =
+            SpatialClusterHelper.isClusterEligible(event, allowDemoFixture)
     }
 }

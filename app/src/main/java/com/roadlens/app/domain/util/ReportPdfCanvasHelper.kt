@@ -80,17 +80,18 @@ internal class ReportPdfCanvasHelper(
         fillPaint.color = brandTeal
         canvas?.drawRect(0f, bannerHeight, PAGE_WIDTH.toFloat(), bannerHeight + 2.5f, fillPaint)
 
-        val shortTitle = if (data.isSingleSession) "Session Inspection Report" else "Fleet Inspection Report"
+        val brandTag = ReportPdfDemoOverlayHelper.brandTagText(data.isDemo)
+        val bannerTitle = ReportPdfDemoOverlayHelper.bannerTitle(data)
         if (firstPage) {
-            canvas?.drawText("ROADLENS", MARGIN_X, 25f, brandTagPaint)
+            canvas?.drawText(brandTag, MARGIN_X, 25f, brandTagPaint)
             drawRightAligned("Generated: ${data.generatedAtText}", PAGE_WIDTH - MARGIN_X, 25f, subtitlePaint)
-            canvas?.drawText(shortTitle, MARGIN_X, 51f, titlePaint)
+            canvas?.drawText(truncate(bannerTitle, titlePaint, CONTENT_WIDTH), MARGIN_X, 51f, titlePaint)
             canvas?.drawText(truncate(data.subtitle, subtitlePaint, CONTENT_WIDTH), MARGIN_X, 68f, subtitlePaint)
-            val scopeText = if (data.isSingleSession) "Scope: Single Inspection Session" else "Scope: Consolidated Fleet Summary"
-            canvas?.drawText(scopeText, MARGIN_X, 82f, subtitlePaint)
+            canvas?.drawText(ReportPdfDemoOverlayHelper.scopeLineText(data), MARGIN_X, 82f, subtitlePaint)
             y = 116f
         } else {
-            canvas?.drawText("ROADLENS  |  $shortTitle", MARGIN_X, 29f, contTitlePaint)
+            val contHeader = ReportPdfDemoOverlayHelper.continuationHeader(data)
+            canvas?.drawText(truncate(contHeader, contTitlePaint, CONTENT_WIDTH - 65f), MARGIN_X, 29f, contTitlePaint)
             drawRightAligned("Continued", PAGE_WIDTH - MARGIN_X, 29f, subtitlePaint)
             y = 68f
         }
@@ -100,8 +101,9 @@ internal class ReportPdfCanvasHelper(
         val page = currentPage ?: return
         val c = page.canvas
         c.drawLine(MARGIN_X, PAGE_HEIGHT - 34f, PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 34f, linePaint)
-        c.drawText("ROADLENS  •  Automated Road Distress Inspection Report", MARGIN_X, PAGE_HEIGHT - 19f, footerPaint)
+        c.drawText(ReportPdfDemoOverlayHelper.footerText(data.isDemo), MARGIN_X, PAGE_HEIGHT - 19f, footerPaint)
         drawRightAligned("Page $pageNumber of $totalPages", PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 19f, footerPaint)
+        if (data.isDemo) ReportPdfDemoOverlayHelper.drawWatermark(c, PAGE_WIDTH, PAGE_HEIGHT)
         document?.finishPage(page)
         currentPage = null
         canvas = null

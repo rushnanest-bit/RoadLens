@@ -11,17 +11,29 @@ import com.roadlens.app.ai.RoadDefectDetector
 import com.roadlens.app.data.local.RoadLensDatabase
 import com.roadlens.app.data.local.dao.DetectionEventDao
 import com.roadlens.app.data.local.entity.DetectionEventEntity
+import com.roadlens.app.data.mode.AppDataMode
+import com.roadlens.app.data.mode.DemoSessionManager
+import com.roadlens.app.data.mode.ModeAwareRoadInspectionRepository
+import com.roadlens.app.data.mode.ModeTransitionResult
+import com.roadlens.app.data.repository.DemoInMemoryRepository
+import com.roadlens.app.data.repository.RoadInspectionDataSource
 import com.roadlens.app.data.repository.RoadInspectionRepository
+import com.roadlens.app.data.storage.DemoEvidenceStorage
 import com.roadlens.app.data.storage.EvidencePaths
 import com.roadlens.app.data.storage.EvidenceStorage
 import com.roadlens.app.data.storage.LocalEvidenceStorage
 import com.roadlens.app.domain.model.DetectionResult
+import com.roadlens.app.domain.model.FrameGpsSnapshot
 import com.roadlens.app.domain.model.RoadDetection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -355,6 +367,321 @@ class ScanViewModelEvidenceInstrumentedTest {
             assertEquals(frameEntryTs, ev.capturedAt)
             assertNotNull(ev.evidencePath)
             assertTrue(File(ev.evidencePath!!).exists())
+        }
+    }
+
+    @Test
+    fun demoModeCoordinator_writesRealBitmapFilesAndPersistsInDemoWithoutTouchingLive() = runBlocking {
+        val liveDir = File(rootDir, "live_evidence")
+        val demoRoot = File(rootDir, DemoEvidenceStorage.DEMO_EVIDENCE_FOLDER)
+        val liveStorage = LocalEvidenceStorage(rootDir = liveDir, ioDispatcher = Dispatchers.IO)
+        val liveRepo = RoadInspectionRepository(db, evidenceStorage = liveStorage)
+        val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        var capturedDemoStorage: DemoEvidenceStorage? = null
+        try {
+            val manager = DemoSessionManager(
+                productionDataSource = liveRepo,
+                productionEvidenceStorage = liveStorage,
+                demoEvidenceRootDir = demoRoot,
+                appVersion = "1.0-inst",
+                modelVersion = "yolo-inst",
+                ioDispatcher = Dispatchers.IO,
+                cleanupScope = cleanupScope,
+                demoStorageFactory = { root, runId ->
+                    DemoEvidenceStorage(root, demoRunId = runId, ioDispatcher = Dispatchers.IO)
+                        .also { capturedDemoStorage = it }
+                }
+            )
+            val outcomes = mutableListOf<EvidencePersistOutcome>()
+            val coordinator = LiveEvidenceCoordinator(null, null, sessionManager = manager, onOutcome = outcomes::add)
+
+            assertTrue(manager.enterDemoMode() is ModeTransitionResult.Switched)
+            val demoStorage = capturedDemoStorage!!
+            val demoSid = manager.withRepository { it.startSession("DEMO-INST-1", "DemoLoop", "CAMERA") }
+            val frame = createBitmap(64, 48)
+            var recycleCount = 0
+            val demoGps = FrameGpsSnapshot(
+                latitude = 12.9716,
+                longitude = 77.5946,
+                accuracyM = 4.5f,
+                gpsTimestampMs = 9_000L,
+                frameEntryTimestampMs = 9_500L,
+                locationSource = DemoInMemoryRepository.DEMO_FIXTURE_SOURCE,
+                isStale = false
+            )
+
+            coordinator.persistAcceptedEvidence(
+                sessionId = demoSid,
+                accepted = listOf(pothole(), crack()),
+                timestampMs = 9_500L,
+                latitude = null,
+                longitude = null,
+                accuracy = null,
+                frameBitmap = frame,
+                gpsSnapshot = demoGps
+            ) {
+                recycleCount++
+                if (!frame.isRecycled) frame.recycle()
+            }
+
+            assertEquals(1, recycleCount)
+            assertTrue(frame.isRecycled)
+            assertEquals(listOf(EvidencePersistOutcome.PERSISTED), outcomes)
+            assertEquals(0, db.detectionEventDao().getAllEventsOnce().size)
+            assertTrue(liveDir.listFiles().orEmpty().isEmpty())
+
+            val demoEvents = manager.withRepository { it.getAllEvents().first().filter { ev -> ev.sessionId == demoSid } }
+            assertEquals(2, demoEvents.size)
+            val origFile = File(demoEvents[0].originalEvidencePath!!)
+            val annFile = File(demoEvents[0].evidencePath!!)
+            assertTrue(origFile.exists() && origFile.length() > 0L)
+            assertTrue(annFile.exists() && annFile.length() > 0L)
+            assertTrue(origFile.canonicalPath.startsWith(demoStorage.runDir.canonicalPath))
+            assertTrue(annFile.canonicalPath.startsWith(demoStorage.runDir.canonicalPath))
+
+            assertTrue(manager.exitDemoMode() is ModeTransitionResult.Switched)
+            assertEquals(AppDataMode.LIVE, manager.currentContext.mode)
+            repeat(80) {
+                if (demoStorage.runDir.exists()) delay(25)
+            }
+            assertFalse(demoStorage.runDir.exists())
+        } finally {
+            cleanupScope.cancel()
+        }
+    }
+
+    @Test
+    fun demoModeCoordinator_repositoryFailure_rollsBackRealDemoJpegsAndReleasesLease() = runBlocking {
+        val liveDir = File(rootDir, "live_rbfail")
+        val demoRoot = File(rootDir, DemoEvidenceStorage.DEMO_EVIDENCE_FOLDER)
+        val liveStorage = LocalEvidenceStorage(rootDir = liveDir, ioDispatcher = Dispatchers.IO)
+        val liveRepo = RoadInspectionRepository(db, evidenceStorage = liveStorage)
+        val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        var capturedDemoStorage: DemoEvidenceStorage? = null
+        var demoDelegate: DemoInMemoryRepository? = null
+        try {
+            val manager = DemoSessionManager(
+                productionDataSource = liveRepo,
+                productionEvidenceStorage = liveStorage,
+                demoEvidenceRootDir = demoRoot,
+                appVersion = "1.0-inst",
+                modelVersion = "yolo-inst",
+                ioDispatcher = Dispatchers.IO,
+                cleanupScope = cleanupScope,
+                demoStorageFactory = { root, runId ->
+                    DemoEvidenceStorage(root, demoRunId = runId, ioDispatcher = Dispatchers.IO)
+                        .also { capturedDemoStorage = it }
+                },
+                demoRepositoryFactory = { storage, appV, modelV ->
+                    val delegate = DemoInMemoryRepository(storage, appV, modelV).also { demoDelegate = it }
+                    object : RoadInspectionDataSource by delegate {
+                        override suspend fun recordDetections(
+                            sessionId: String,
+                            detections: List<RoadDetection>,
+                            timestampMs: Long,
+                            lat: Double?,
+                            lon: Double?,
+                            accuracy: Float?,
+                            evidencePath: String?,
+                            originalEvidencePath: String?,
+                            gpsTimestampMs: Long?,
+                            gpsSnapshot: FrameGpsSnapshot?
+                        ) {
+                            throw IllegalStateException("Simulated demo persistence failure")
+                        }
+                    }
+                }
+            )
+            val outcomes = mutableListOf<EvidencePersistOutcome>()
+            val coordinator = LiveEvidenceCoordinator(null, null, sessionManager = manager, onOutcome = outcomes::add)
+
+            assertTrue(manager.enterDemoMode() is ModeTransitionResult.Switched)
+            val demoStorage = capturedDemoStorage!!
+            val demoSid = manager.withRepository { it.startSession("DEMO-RB", "DemoTrack", "CAMERA") }
+            val frame = createBitmap(64, 48)
+            var recycleCount = 0
+
+            coordinator.persistAcceptedEvidence(
+                sessionId = demoSid,
+                accepted = listOf(pothole()),
+                timestampMs = 10_000L,
+                latitude = null,
+                longitude = null,
+                accuracy = null,
+                frameBitmap = frame
+            ) {
+                recycleCount++
+                if (!frame.isRecycled) frame.recycle()
+            }
+
+            assertEquals(1, recycleCount)
+            assertTrue(frame.isRecycled)
+            assertEquals(listOf(EvidencePersistOutcome.FAILED_PERSISTENCE), outcomes)
+            assertTrue(File(demoStorage.runDir, demoSid).listFiles().orEmpty().isEmpty())
+            assertEquals(0, manager.withRepository { it.getAllEvents().first().size })
+            assertEquals(0, db.detectionEventDao().getAllEventsOnce().size)
+
+            assertTrue(manager.exitDemoMode() is ModeTransitionResult.Switched)
+            demoDelegate?.markRetired()
+            repeat(80) {
+                if (demoStorage.runDir.exists()) delay(25)
+            }
+            assertFalse(demoStorage.runDir.exists())
+        } finally {
+            cleanupScope.cancel()
+        }
+    }
+
+    @Test
+    fun demoModeCoordinator_cancellationAfterRealBitmapWrite_deletesJpegsRecyclesOnceAndReleasesLease() = runBlocking {
+        val liveDir = File(rootDir, "live_cancel")
+        val demoRoot = File(rootDir, DemoEvidenceStorage.DEMO_EVIDENCE_FOLDER)
+        val liveStorage = LocalEvidenceStorage(rootDir = liveDir, ioDispatcher = Dispatchers.IO)
+        val liveRepo = RoadInspectionRepository(db, evidenceStorage = liveStorage)
+        val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val insertEntered = CompletableDeferred<Unit>()
+        val insertGate = CompletableDeferred<Unit>()
+        var capturedDemoStorage: DemoEvidenceStorage? = null
+        var demoDelegate: DemoInMemoryRepository? = null
+        try {
+            val manager = DemoSessionManager(
+                productionDataSource = liveRepo,
+                productionEvidenceStorage = liveStorage,
+                demoEvidenceRootDir = demoRoot,
+                appVersion = "1.0-inst",
+                modelVersion = "yolo-inst",
+                ioDispatcher = Dispatchers.IO,
+                cleanupScope = cleanupScope,
+                demoStorageFactory = { root, runId ->
+                    DemoEvidenceStorage(root, demoRunId = runId, ioDispatcher = Dispatchers.IO)
+                        .also { capturedDemoStorage = it }
+                },
+                demoRepositoryFactory = { storage, appV, modelV ->
+                    val delegate = DemoInMemoryRepository(storage, appV, modelV).also { demoDelegate = it }
+                    object : RoadInspectionDataSource by delegate {
+                        override suspend fun recordDetections(
+                            sessionId: String,
+                            detections: List<RoadDetection>,
+                            timestampMs: Long,
+                            lat: Double?,
+                            lon: Double?,
+                            accuracy: Float?,
+                            evidencePath: String?,
+                            originalEvidencePath: String?,
+                            gpsTimestampMs: Long?,
+                            gpsSnapshot: FrameGpsSnapshot?
+                        ) {
+                            insertEntered.complete(Unit)
+                            insertGate.await()
+                        }
+                    }
+                }
+            )
+            val outcomes = mutableListOf<EvidencePersistOutcome>()
+            val coordinator = LiveEvidenceCoordinator(null, null, sessionManager = manager, onOutcome = outcomes::add)
+
+            assertTrue(manager.enterDemoMode() is ModeTransitionResult.Switched)
+            val demoStorage = capturedDemoStorage!!
+            val demoSid = manager.withRepository { it.startSession("DEMO-CANCEL", "DemoTrack", "CAMERA") }
+            val frame = createBitmap(64, 48)
+            var recycleCount = 0
+            var caughtCancel = false
+
+            val job = launch {
+                try {
+                    coordinator.persistAcceptedEvidence(
+                        sessionId = demoSid,
+                        accepted = listOf(pothole()),
+                        timestampMs = 11_000L,
+                        latitude = null,
+                        longitude = null,
+                        accuracy = null,
+                        frameBitmap = frame
+                    ) {
+                        recycleCount++
+                        if (!frame.isRecycled) frame.recycle()
+                    }
+                } catch (_: CancellationException) {
+                    caughtCancel = true
+                }
+            }
+
+            insertEntered.await()
+            assertEquals(2, File(demoStorage.runDir, demoSid).listFiles().orEmpty().size)
+
+            job.cancel()
+            job.join()
+
+            assertTrue(caughtCancel)
+            assertEquals(1, recycleCount)
+            assertTrue(frame.isRecycled)
+            assertTrue(outcomes.isEmpty())
+            assertTrue(File(demoStorage.runDir, demoSid).listFiles().orEmpty().isEmpty())
+            assertEquals(0, db.detectionEventDao().getAllEventsOnce().size)
+
+            assertTrue(manager.exitDemoMode() is ModeTransitionResult.Switched)
+            demoDelegate?.markRetired()
+            repeat(80) {
+                if (demoStorage.runDir.exists()) delay(25)
+            }
+            assertFalse(demoStorage.runDir.exists())
+        } finally {
+            cleanupScope.cancel()
+        }
+    }
+
+    @Test
+    fun step4B_activeScanBlocksModeSwitchUntilStopAndClearDrainWithRealBitmaps() = runBlocking {
+        val liveDir = File(rootDir, "live_4b")
+        val demoRoot = File(rootDir, DemoEvidenceStorage.DEMO_EVIDENCE_FOLDER)
+        val liveStorage = LocalEvidenceStorage(rootDir = liveDir, ioDispatcher = Dispatchers.IO)
+        val liveRepo = RoadInspectionRepository(db, evidenceStorage = liveStorage)
+        val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val manager = DemoSessionManager(
+                productionDataSource = liveRepo,
+                productionEvidenceStorage = liveStorage,
+                demoEvidenceRootDir = demoRoot,
+                ioDispatcher = Dispatchers.IO,
+                cleanupScope = cleanupScope
+            )
+            val modeRepo = ModeAwareRoadInspectionRepository(manager)
+            val vm = ScanViewModel(stubDetector, modeRepo, liveStorage, sessionManager = manager)
+            viewModelStore.put("svm_4b_${System.nanoTime()}", vm)
+
+            vm.startCameraScan("KA-4B-1", "Depot")
+            val sid = awaitActiveSessionId(vm)
+            assertTrue(manager.hasActiveScan())
+            assertTrue(manager.enterDemoMode() is ModeTransitionResult.BlockedByActiveScan)
+
+            val frame = createBitmap(48, 48)
+            vm.processCameraFrame(listOf(pothole()), 12_000L, 12.97, 77.59, 6f, frame)
+            vm.stopCameraScan("Yard")
+
+            repeat(100) {
+                if (!manager.hasActiveScan() && frame.isRecycled) return@repeat
+                delay(25)
+            }
+            assertFalse(manager.hasActiveScan())
+            assertTrue(frame.isRecycled)
+            assertEquals(1, awaitEvents(sid, 1).size)
+            assertTrue(manager.enterDemoMode() is ModeTransitionResult.Switched)
+
+            // Active scan in DEMO blocks exitDemoMode until ViewModelStore.clear() drains
+            vm.startCameraScan("KA-4B-2", "DemoGate")
+            awaitActiveSessionId(vm)
+            assertTrue(manager.hasActiveScan())
+            assertTrue(manager.exitDemoMode() is ModeTransitionResult.BlockedByActiveScan)
+
+            viewModelStore.clear()
+            repeat(100) {
+                if (!manager.hasActiveScan()) return@repeat
+                delay(25)
+            }
+            assertFalse(manager.hasActiveScan())
+            assertTrue(manager.exitDemoMode() is ModeTransitionResult.Switched)
+        } finally {
+            cleanupScope.cancel()
         }
     }
 }

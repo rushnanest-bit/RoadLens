@@ -35,7 +35,7 @@ class ScanViewModelTest {
     @Before
     fun setUp() {
         fakeDetector = FakeDetector()
-        viewModel = ScanViewModel(fakeDetector)
+        viewModel = ScanViewModel.createForDatasetLabTesting(fakeDetector)
     }
 
     @Test
@@ -188,5 +188,17 @@ class ScanViewModelTest {
     fun dismissCompletionSummary_clearsSummary() {
         viewModel.dismissCompletionSummary()
         org.junit.Assert.assertNull(viewModel.uiState.value.cameraState.completedSummary)
+    }
+
+    @Test
+    fun defaultConstructorWithoutSessionManager_disablesDatasetLabEntryPoints() {
+        val failClosedVm = ScanViewModel(fakeDetector)
+        assertFalse(failClosedVm.canUseDatasetLab())
+        failClosedVm.setOperationalMode(ScanOperationalMode.DATASET_LAB)
+        assertEquals(ScanOperationalMode.LIVE_SCAN, failClosedVm.uiState.value.operationalMode)
+        failClosedVm.setLabSubMode(DatasetLabSubMode.VIDEO)
+        assertEquals(DatasetLabSubMode.IMAGE, failClosedVm.uiState.value.labSubMode)
+        failClosedVm.analyzeImage(null)
+        assertEquals(ImageScanUiState().statusMessage, failClosedVm.uiState.value.imageState.statusMessage)
     }
 }

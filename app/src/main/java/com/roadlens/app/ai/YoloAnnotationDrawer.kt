@@ -24,6 +24,12 @@ class YoloAnnotationDrawer {
     fun drawDetections(
         original: Bitmap,
         detections: List<RoadDetection>
+    ): Bitmap = drawDetections(original, detections, showConfidence = true)
+
+    fun drawDetections(
+        original: Bitmap,
+        detections: List<RoadDetection>,
+        showConfidence: Boolean
     ): Bitmap {
         val output = original.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(output)
@@ -55,9 +61,11 @@ class YoloAnnotationDrawer {
                 boxPaint
             )
 
-            val label = "${detection.className} ${
-                String.format(Locale.US, "%.2f", detection.confidence)
-            }"
+            val label = if (showConfidence) {
+                "${detection.className} ${String.format(Locale.US, "%.2f", detection.confidence)}"
+            } else {
+                detection.className
+            }
 
             val padding = 8f
             val labelWidth = textPaint.measureText(label) + (padding * 2)

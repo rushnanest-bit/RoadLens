@@ -19,6 +19,7 @@ import com.roadlens.app.domain.util.PermissionHelper
 import com.roadlens.app.ui.ComposeSemanticsTestHelper
 import com.roadlens.app.ui.RoadLensApp
 import com.roadlens.app.ui.theme.RoadLensTheme
+import com.roadlens.app.ui.viewmodel.DemoModeViewModel
 import com.roadlens.app.ui.viewmodel.MapViewModel
 import com.roadlens.app.ui.viewmodel.ReportViewModel
 import com.roadlens.app.ui.viewmodel.ReviewFilter
@@ -129,6 +130,10 @@ class ViewerToReviewNavigationComposeTest {
             mapVm = MapViewModel(repo)
             reportVm = ReportViewModel(repo)
             reviewVm = ReviewViewModel(repo)
+            val demoModeVm = DemoModeViewModel((activity.application as com.roadlens.app.RoadLensApplication).getDemoSessionManager())
+            val replayVm = com.roadlens.app.ui.viewmodel.DemoVideoReplayViewModel(
+                (activity.application as com.roadlens.app.RoadLensApplication).getDemoVideoReplayCoordinator()
+            )
             reviewVm.setStatusFilter(ReviewFilter.CONFIRMED)
             reviewVm.setClassFilter(RoadDefectClass.POTHOLE)
 
@@ -139,6 +144,8 @@ class ViewerToReviewNavigationComposeTest {
                         mapViewModel = mapVm,
                         reportViewModel = reportVm,
                         reviewViewModel = reviewVm,
+                        demoModeViewModel = demoModeVm,
+                        demoVideoReplayViewModel = replayVm,
                         detector = fakeDetector,
                         showSplashInitially = false
                     )

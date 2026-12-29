@@ -279,8 +279,8 @@ class ScreensComposeTest {
                 assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export"))
             }
             assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export as CSV"))
-            assertTrue(ComposeSemanticsTestHelper.hasText("Export as PDF"))
             activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.hasText("Export as PDF"))
                 assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export as CSV"))
             }
             assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Export as CSV"))
@@ -316,8 +316,8 @@ class ScreensComposeTest {
                 assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export Report"))
             }
             assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Export as CSV"))
-            assertTrue(ComposeSemanticsTestHelper.hasText("Export as PDF"))
             activityRule.scenario.onActivity {
+                assertTrue(ComposeSemanticsTestHelper.hasText("Export as PDF"))
                 assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Export as CSV"))
             }
             assertTrue(ComposeSemanticsTestHelper.waitUntilTextGone(activityRule, "Export as CSV"))
@@ -441,8 +441,40 @@ class ScreensComposeTest {
                 }
             }
         }
-        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Live Fleet Scan"))
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Start New Scan"))
         activityRule.scenario.onActivity {
+            org.junit.Assert.assertFalse(ComposeSemanticsTestHelper.hasText("Live Fleet Scan"))
+            org.junit.Assert.assertFalse(ComposeSemanticsTestHelper.hasText("Dataset Lab"))
+            org.junit.Assert.assertFalse(ComposeSemanticsTestHelper.hasText("Play Sample Demo"))
+        }
+    }
+
+    @Test
+    fun testScanScreen_demoModeComposition() {
+        activityRule.scenario.onActivity { activity ->
+            val db = RoadLensDatabase.getInstance(activity)
+            val repo = RoadInspectionRepository(db)
+            val scanViewModel = ScanViewModel(fakeDetector, repo)
+
+            activity.setContent {
+                RoadLensTheme {
+                    ScanScreen(
+                        uiState = ScanScreenUiState(),
+                        viewModel = scanViewModel,
+                        detector = fakeDetector,
+                        onChooseImage = {},
+                        onChooseVideo = {},
+                        scannerContent = { _, _, _ ->
+                            androidx.compose.material3.Text("Fake Camera Scanner")
+                        },
+                        isDemoMode = true
+                    )
+                }
+            }
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "Play Sample Demo"))
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.hasText("Live Fleet Scan"))
             assertTrue(ComposeSemanticsTestHelper.hasText("Dataset Lab"))
             assertTrue(ComposeSemanticsTestHelper.hasText("Start New Scan"))
         }

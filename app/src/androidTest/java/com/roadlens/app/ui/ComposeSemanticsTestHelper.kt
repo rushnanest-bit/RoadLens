@@ -62,11 +62,10 @@ object ComposeSemanticsTestHelper {
         activityRule: androidx.test.ext.junit.rules.ActivityScenarioRule<*>,
         text: String,
         substring: Boolean = false,
-        timeoutMs: Long = 3000L
+        timeoutMs: Long = 5_000L
     ): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            waitForIdle()
             var found = true
             activityRule.scenario.onActivity {
                 found = hasText(text, substring)
@@ -74,7 +73,11 @@ object ComposeSemanticsTestHelper {
             if (!found) return true
             Thread.sleep(50L)
         }
-        return false
+        var foundAtDeadline = true
+        activityRule.scenario.onActivity {
+            foundAtDeadline = hasText(text, substring)
+        }
+        return !foundAtDeadline
     }
 
     fun waitUntil(

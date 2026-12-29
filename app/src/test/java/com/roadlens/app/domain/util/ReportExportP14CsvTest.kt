@@ -2,6 +2,16 @@ package com.roadlens.app.domain.util
 
 import com.roadlens.app.data.local.entity.DetectionEventEntity
 import com.roadlens.app.data.local.entity.ScanSessionEntity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -9,6 +19,7 @@ import org.junit.Test
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Unit tests for P1.4 CSV telemetry completeness, formula-injection neutralization,
@@ -260,5 +271,222 @@ class ReportExportP14CsvTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun exportAndShareSafely_cancellationAndErrors_cleanUpOnlyCreatedFileAndNeverMask() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val tempDir = Files.createTempDirectory("export_safe_share_test").toFile()
+        val sibling = File(tempDir, "unrelated_sibling.csv").apply { writeText("keep") }
+        try {
+            // 1. Success launches chooser once and retains generated file
+            val successFile = File(tempDir, "success.csv")
+            var chooserCount = 0
+            var deleteCount = 0
+            ExportFileHelper.exportAndShareSafely(
+                ioDispatcher = dispatcher,
+                deleteFile = { f -> deleteCount++; f.delete() },
+                writeExportFile = { ExportFileHelper.writeUtf8BomText(successFile, "ok") },
+                launchChooser = { f ->
+                    assertEquals(successFile, f)
+                    chooserCount++
+                }
+            )
+            assertEquals(1, chooserCount)
+            assertEquals(0, deleteCount)
+            assertTrue(successFile.exists())
+            assertTrue(sibling.exists())
+
+            // 2. Cancellation after cache-file creation and immediately before chooser handoff deletes only generated file
+            suspend fun verifyCancellationAtCheck(targetCheckNumber: Int) {
+                val cancelledFile = File(tempDir, "cancel_$targetCheckNumber.csv")
+                val checks = AtomicInteger(0)
+                val paused = CompletableDeferred<Unit>()
+                var launched = false
+                var caught: Throwable? = null
+                val job = launch(dispatcher) {
+                    try {
+                        ExportFileHelper.exportAndShareSafely(
+                            ioDispatcher = dispatcher,
+                            isExportOwned = {
+                                if (checks.incrementAndGet() == targetCheckNumber) {
+                                    paused.complete(Unit)
+                                    CompletableDeferred<Unit>().await()
+                                }
+                                true
+                            },
+                            writeExportFile = { ExportFileHelper.writeUtf8Text(cancelledFile, "{\"type\":\"FeatureCollection\"}") },
+                            launchChooser = { launched = true }
+                        )
+                    } catch (t: Throwable) {
+                        caught = t
+                    }
+                }
+                paused.await()
+                assertTrue(cancelledFile.exists())
+                job.cancel(CancellationException("cancelled at check $targetCheckNumber"))
+                advanceUntilIdle()
+                assertTrue(caught is CancellationException)
+                assertFalse(launched)
+                assertFalse(cancelledFile.exists())
+                assertTrue(sibling.exists())
+            }
+            verifyCancellationAtCheck(targetCheckNumber = 3) // immediately after file creation
+            verifyCancellationAtCheck(targetCheckNumber = 4) // immediately before chooser handoff
+
+            // 3. Cleanup executes under NonCancellable even when cancellation already occurred during write
+            val midWriteCancelledFile = File(tempDir, "already_cancelled.csv")
+            var midWriteLaunched = false
+            var midWriteDeleteCalls = 0
+            var midWriteCaught: Throwable? = null
+            lateinit var runningJob: Job
+            runningJob = launch(dispatcher) {
+                try {
+                    ExportFileHelper.exportAndShareSafely(
+                        ioDispatcher = dispatcher,
+                        deleteFile = { f -> midWriteDeleteCalls++; f.delete() },
+                        writeExportFile = {
+                            ExportFileHelper.writeUtf8Text(midWriteCancelledFile, "partial").also {
+                                runningJob.cancel(CancellationException("cancelled mid-write"))
+                            }
+                        },
+                        launchChooser = { midWriteLaunched = true }
+                    )
+                } catch (t: Throwable) {
+                    midWriteCaught = t
+                }
+            }
+            advanceUntilIdle()
+            assertTrue(midWriteCaught is CancellationException)
+            assertFalse(midWriteLaunched)
+            assertEquals(1, midWriteDeleteCalls)
+            assertFalse(midWriteCancelledFile.exists())
+            assertTrue(sibling.exists())
+
+            // 4. Chooser preparation failure cleans up generated file once; cleanup exception never masks original exception
+            val chooserFailFile = File(tempDir, "chooser_fail.pdf")
+            val cleanupCalls = AtomicInteger(0)
+            var maskedCheckError: Throwable? = null
+            try {
+                ExportFileHelper.exportAndShareSafely(
+                    ioDispatcher = dispatcher,
+                    deleteFile = { f ->
+                        cleanupCalls.incrementAndGet()
+                        f.delete()
+                        throw IOException("cleanup error must not mask")
+                    },
+                    writeExportFile = { ExportFileHelper.writeUtf8Text(chooserFailFile, "pdf") },
+                    launchChooser = { throw IllegalStateException("No share target") }
+                )
+            } catch (t: Throwable) {
+                maskedCheckError = t
+            }
+            assertTrue(maskedCheckError is IllegalStateException)
+            assertEquals("No share target", maskedCheckError?.message)
+            assertEquals(1, cleanupCalls.get())
+            assertFalse(chooserFailFile.exists())
+            assertTrue(sibling.exists())
+
+            // 5. Missing or unreadable file prevents chooser launch and cleans up existing unreadable file
+            val unreadableFile = File(tempDir, "unreadable.csv")
+            var unreadableLaunched = false
+            var unreadableError: Throwable? = null
+            try {
+                ExportFileHelper.exportAndShareSafely(
+                    ioDispatcher = dispatcher,
+                    isFileReadable = { false },
+                    writeExportFile = { ExportFileHelper.writeUtf8Text(unreadableFile, "data") },
+                    launchChooser = { unreadableLaunched = true }
+                )
+            } catch (t: Throwable) {
+                unreadableError = t
+            }
+            assertTrue(unreadableError is IOException)
+            assertFalse(unreadableLaunched)
+            assertFalse(unreadableFile.exists())
+            assertEquals("keep", sibling.readText())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun demoCsv_addsSafeDisclosureBeforeSection1_andDemoPrefixesSubjects_whileLiveRemainsIdentical() {
+        val session = ScanSessionEntity(
+            sessionId = "sess-42",
+            vehicleLabel = "=PATROL-42",
+            routeLabel = "Demo Route",
+            startedAt = 1700000000000L,
+            endedAt = 1700000600000L,
+            status = "COMPLETED",
+            sourceMode = "CAMERA",
+            distanceM = 1000f,
+            validGpsFixCount = 3,
+            totalAnalyzedFrames = 120
+        )
+        val event = DetectionEventEntity(
+            eventId = 10L,
+            sessionId = "sess-42",
+            capturedAt = 1700000050000L,
+            classId = 3,
+            className = "Pothole",
+            confidence = 0.91f,
+            left = 1f,
+            top = 2f,
+            right = 3f,
+            bottom = 4f,
+            latitude = -12.34567,
+            longitude = -98.76543,
+            locationSource = "GPS",
+            reviewStatus = "CONFIRMED",
+            notes = "+check"
+        )
+
+        // 1. Filename prefixes and share subjects for LIVE vs DEMO
+        assertEquals("roadlens_inspection_report", DemoExportLabeling.fleetFilePrefix(isDemo = false))
+        assertEquals("roadlens_demo_inspection_report", DemoExportLabeling.fleetFilePrefix(isDemo = true))
+        assertEquals("roadlens_session_sess-42", ReportExportHelper.sessionFilePrefix(session))
+        assertEquals("roadlens_session_sess-42", ReportExportHelper.sessionFilePrefix(session, isDemo = false))
+        assertEquals("roadlens_demo_session_sess-42", ReportExportHelper.sessionFilePrefix(session, isDemo = true))
+        assertEquals("RoadLens Session Report - =PATROL-42", ReportExportHelper.sessionShareSubject(session, isDemo = false))
+        assertEquals("[DEMO] RoadLens Session Report - =PATROL-42", ReportExportHelper.sessionShareSubject(session, isDemo = true))
+        assertEquals("RoadLens Road Inspection Report", DemoExportLabeling.fleetShareSubject(DemoExportLabeling.LIVE_FLEET_CSV_SUBJECT, isDemo = false))
+        assertEquals("[DEMO] RoadLens Road Inspection Report", DemoExportLabeling.fleetShareSubject(DemoExportLabeling.LIVE_FLEET_CSV_SUBJECT, isDemo = true))
+
+        // 2. LIVE byte-for-byte compatibility
+        val liveDefault = ReportExportHelper.generateCsv(listOf(session), listOf(event))
+        val liveExplicit = ReportExportHelper.generateCsv(listOf(session), listOf(event), isDemo = false)
+        assertEquals(liveDefault, liveExplicit)
+        assertArrayEquals(ExportFileHelper.toUtf8BomBytes(liveDefault), ExportFileHelper.toUtf8BomBytes(liveExplicit))
+        assertTrue(liveDefault.startsWith("SECTION 1: SESSION SUMMARY\n"))
+        assertFalse(liveDefault.contains("DEMONSTRATION"))
+        assertFalse(liveDefault.contains("Data Mode,DEMO"))
+
+        // 3. DEMO CSV places safe disclosure before Section 1 while preserving both sections, BOM, and formula protection
+        val demoCsv = ReportExportHelper.generateSessionCsv(session, listOf(event), isDemo = true)
+        val demoLines = demoCsv.trim().split("\n")
+        assertEquals("ROADLENS DEMONSTRATION EXPORT", demoLines[0])
+        assertEquals("Data Mode,DEMO", demoLines[1])
+        assertEquals("Disclosure,${DemoExportLabeling.DEMO_DISCLOSURE}", demoLines[2])
+        assertEquals("", demoLines[3])
+        assertEquals("SECTION 1: SESSION SUMMARY", demoLines[4])
+        assertEquals(18, demoLines[5].split(",").size)
+        assertEquals("SECTION 2: DETECTION EVENTS", demoLines[8])
+        assertEquals(29, demoLines[9].split(",").size)
+
+        // Disclosure lines cannot introduce formula triggers; existing data cells remain sanitized
+        for (idx in 0..2) {
+            val firstChar = demoLines[idx].first()
+            assertFalse("Disclosure line $idx must not start with formula char", firstChar in charArrayOf('=', '+', '-', '@', '\t', '\r'))
+        }
+        assertTrue(demoCsv.contains("'=PATROL-42"))
+        assertTrue(demoCsv.contains("'+check"))
+        assertTrue(demoCsv.contains(",-12.34567,-98.76543,"))
+
+        val bomBytes = ExportFileHelper.toUtf8BomBytes(demoCsv)
+        assertEquals(0xEF.toByte(), bomBytes[0])
+        assertEquals(0xBB.toByte(), bomBytes[1])
+        assertEquals(0xBF.toByte(), bomBytes[2])
     }
 }

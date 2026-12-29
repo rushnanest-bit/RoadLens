@@ -14,6 +14,7 @@ import com.roadlens.app.data.repository.RoadInspectionRepository
 import com.roadlens.app.domain.model.DefectSeverity
 import com.roadlens.app.domain.model.RoadDefectClass
 import com.roadlens.app.ui.ComposeSemanticsTestHelper
+import com.roadlens.app.ui.components.ReviewQueueCard
 import com.roadlens.app.ui.theme.RoadLensTheme
 import com.roadlens.app.ui.viewmodel.ReviewFilter
 import com.roadlens.app.ui.viewmodel.ReviewUiState
@@ -74,6 +75,7 @@ class ReviewScreenComposeTest {
                             bottom = 50f,
                             latitude = 12.9716,
                             longitude = 77.5946,
+                            locationSource = "GPS",
                             evidencePath = evidenceFile.absolutePath,
                             reviewStatus = "PENDING",
                             finalClassId = 3,
@@ -161,7 +163,7 @@ class ReviewScreenComposeTest {
                 assertTrue(ComposeSemanticsTestHelper.hasText("Severity: HIGH"))
                 assertTrue(ComposeSemanticsTestHelper.hasText("GPS 12.9716, 77.5946"))
                 assertTrue(ComposeSemanticsTestHelper.hasText("Transverse Crack (D10)"))
-                assertTrue(ComposeSemanticsTestHelper.hasText("GPS unavailable"))
+                assertTrue(ComposeSemanticsTestHelper.hasText("Location unavailable (UNLOCATED)"))
                 assertTrue(ComposeSemanticsTestHelper.hasText("No image"))
                 assertTrue(!ComposeSemanticsTestHelper.hasText("Alligator Crack (D20)"))
                 assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Pothole (D40)"))
@@ -383,5 +385,46 @@ class ReviewScreenComposeTest {
             assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Retry"))
         }
         assertEquals(1, retryClicks)
+    }
+
+    @Test
+    fun testReviewQueueCard_rendersLocationSourceAndValidatesCoordinates() {
+        val base = DetectionEventEntity(
+            eventId = 10L,
+            sessionId = "rev-card-s1",
+            capturedAt = 5000L,
+            classId = 3,
+            className = "Pothole (D40)",
+            confidence = 0.90f,
+            left = 10f,
+            top = 10f,
+            right = 50f,
+            bottom = 50f,
+            reviewStatus = "PENDING"
+        )
+        val cards = listOf(
+            base.copy(eventId = 11L, locationSource = "GPS", latitude = 12.9716, longitude = 77.5946),
+            base.copy(eventId = 12L, locationSource = "DEMO_FIXTURE", latitude = 13.0827, longitude = 80.2707),
+            base.copy(eventId = 13L, locationSource = "UNLOCATED", latitude = 13.0827, longitude = 80.2707),
+            base.copy(eventId = 14L, locationSource = "DEMO_FIXTURE", latitude = Double.NaN, longitude = 80.2707)
+        )
+
+        activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                RoadLensTheme {
+                    androidx.compose.foundation.layout.Column {
+                        cards.forEach { card ->
+                            ReviewQueueCard(event = card, onClick = {})
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue(ComposeSemanticsTestHelper.waitUntilText(activityRule, "GPS 12.9716, 77.5946"))
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.hasText("DEMO_FIXTURE 13.0827, 80.2707"))
+            assertTrue(ComposeSemanticsTestHelper.hasText("Location unavailable (UNLOCATED)"))
+            assertTrue(ComposeSemanticsTestHelper.hasText("Location unavailable (DEMO_FIXTURE)"))
+        }
     }
 }

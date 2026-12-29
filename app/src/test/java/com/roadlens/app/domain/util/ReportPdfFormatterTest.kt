@@ -205,4 +205,129 @@ class ReportPdfFormatterTest {
         assertTrue(doc.defects.none { it.eventId == 3L })
         assertTrue(doc.auditEntries.none { it.eventId == 3L })
     }
+
+    @Test
+    fun buildDocument_forDemoFleet_setsDemoTitleFlagAndDisclosureWhilePreservingCounts() {
+        val liveDoc = ReportPdfFormatter.buildDocument(
+            sessions = listOf(session1, session2),
+            events = listOf(potholeConfirmed, crackPending, dismissedEvent),
+            reviewActions = actions,
+            targetSession = null,
+            generatedAtMs = 1700020000000L,
+            isDemo = false
+        )
+        val demoDoc = ReportPdfFormatter.buildDocument(
+            sessions = listOf(session1, session2),
+            events = listOf(potholeConfirmed, crackPending, dismissedEvent),
+            reviewActions = actions,
+            targetSession = null,
+            generatedAtMs = 1700020000000L,
+            isDemo = true
+        )
+
+        assertFalse(liveDoc.isDemo)
+        assertEquals("", liveDoc.demoDisclosure)
+        assertEquals("RoadLens Fleet Inspection Report", liveDoc.title)
+
+        assertTrue(demoDoc.isDemo)
+        assertFalse(demoDoc.isSingleSession)
+        assertEquals("RoadLens Demo Fleet Inspection Report", demoDoc.title)
+        assertEquals(DemoExportLabeling.DEMO_DISCLOSURE, demoDoc.demoDisclosure)
+        assertEquals(liveDoc.summary, demoDoc.summary)
+        assertEquals(liveDoc.sessions, demoDoc.sessions)
+        assertEquals(liveDoc.defects, demoDoc.defects)
+        assertEquals(liveDoc.auditEntries, demoDoc.auditEntries)
+        assertEquals(liveDoc.operatorSummary, demoDoc.operatorSummary)
+        assertEquals(liveDoc.telemetrySummary, demoDoc.telemetrySummary)
+    }
+
+    @Test
+    fun buildDocument_forDemoSingleSession_setsDemoSessionTitleRegardlessOfSourceMode() {
+        val cameraSession = session1.copy(sourceMode = "CAMERA")
+        val videoSession = session1.copy(sourceMode = "VIDEO")
+
+        val liveDoc = ReportPdfFormatter.buildDocument(
+            sessions = listOf(cameraSession, session2),
+            events = listOf(potholeConfirmed, crackPending, dismissedEvent),
+            reviewActions = actions,
+            targetSession = cameraSession,
+            generatedAtMs = 1700020000000L,
+            isDemo = false
+        )
+        val demoCameraDoc = ReportPdfFormatter.buildDocument(
+            sessions = listOf(cameraSession, session2),
+            events = listOf(potholeConfirmed, crackPending, dismissedEvent),
+            reviewActions = actions,
+            targetSession = cameraSession,
+            generatedAtMs = 1700020000000L,
+            isDemo = true
+        )
+        val demoVideoDoc = ReportPdfFormatter.buildDocument(
+            sessions = listOf(videoSession, session2),
+            events = listOf(potholeConfirmed, crackPending, dismissedEvent),
+            reviewActions = actions,
+            targetSession = videoSession,
+            generatedAtMs = 1700020000000L,
+            isDemo = true
+        )
+
+        assertFalse(liveDoc.isDemo)
+        assertEquals("RoadLens Session Inspection Report", liveDoc.title)
+        assertEquals("", liveDoc.demoDisclosure)
+
+        assertTrue(demoCameraDoc.isDemo)
+        assertTrue(demoCameraDoc.isSingleSession)
+        assertEquals("RoadLens Demo Session Inspection Report", demoCameraDoc.title)
+        assertEquals(DemoExportLabeling.DEMO_DISCLOSURE, demoCameraDoc.demoDisclosure)
+        assertEquals(liveDoc.summary, demoCameraDoc.summary)
+
+        assertTrue(demoVideoDoc.isDemo)
+        assertEquals("RoadLens Demo Session Inspection Report", demoVideoDoc.title)
+        assertEquals(DemoExportLabeling.DEMO_DISCLOSURE, demoVideoDoc.demoDisclosure)
+    }
+
+    @Test
+    fun demoOverlayHelper_generatesExpectedLabelsAndOverviewRows() {
+        val liveFleet = ReportPdfFormatter.buildDocument(emptyList(), emptyList(), emptyList(), isDemo = false)
+        val demoFleet = ReportPdfFormatter.buildDocument(emptyList(), emptyList(), emptyList(), isDemo = true)
+        val demoSession = ReportPdfFormatter.buildDocument(
+            listOf(session1), emptyList(), emptyList(), targetSession = session1, isDemo = true
+        )
+
+        assertEquals("ROADLENS", ReportPdfDemoOverlayHelper.brandTagText(false))
+        assertEquals("ROADLENS • DEMO MODE", ReportPdfDemoOverlayHelper.brandTagText(true))
+        assertEquals("Fleet Inspection Report", ReportPdfDemoOverlayHelper.bannerTitle(liveFleet))
+        assertEquals("RoadLens Demo Fleet Inspection Report", ReportPdfDemoOverlayHelper.bannerTitle(demoFleet))
+        assertEquals("RoadLens Demo Session Inspection Report", ReportPdfDemoOverlayHelper.bannerTitle(demoSession))
+        assertEquals("ROADLENS  |  Fleet Inspection Report", ReportPdfDemoOverlayHelper.continuationHeader(liveFleet))
+        assertEquals(
+            "ROADLENS • DEMO MODE  |  RoadLens Demo Fleet Inspection Report",
+            ReportPdfDemoOverlayHelper.continuationHeader(demoFleet)
+        )
+        assertEquals("Scope: Consolidated Fleet Summary", ReportPdfDemoOverlayHelper.scopeLineText(liveFleet))
+        assertEquals(
+            "Scope: Consolidated Fleet Summary  |  Data Mode: DEMO",
+            ReportPdfDemoOverlayHelper.scopeLineText(demoFleet)
+        )
+        assertEquals(
+            "Scope: Single Inspection Session  |  Data Mode: DEMO",
+            ReportPdfDemoOverlayHelper.scopeLineText(demoSession)
+        )
+        assertEquals(
+            "ROADLENS  •  Automated Road Distress Inspection Report",
+            ReportPdfDemoOverlayHelper.footerText(false)
+        )
+        assertEquals(
+            "ROADLENS [DEMO]  •  Demonstration Data Only (Not Official Inspection Records)",
+            ReportPdfDemoOverlayHelper.footerText(true)
+        )
+
+        assertTrue(ReportPdfDemoOverlayHelper.buildDemoOverviewRows(liveFleet).isEmpty())
+        val demoRows = ReportPdfDemoOverlayHelper.buildDemoOverviewRows(demoFleet)
+        assertEquals(2, demoRows.size)
+        assertEquals("Data Mode" to "DEMO - Demonstration Data", demoRows[0].first)
+        assertEquals("Evidentiary Use" to "Not Official / Training Only", demoRows[0].second)
+        assertEquals("Disclosure" to DemoExportLabeling.DEMO_DISCLOSURE, demoRows[1].first)
+        assertEquals("" to "", demoRows[1].second)
+    }
 }

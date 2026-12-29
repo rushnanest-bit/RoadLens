@@ -2,12 +2,14 @@ package com.roadlens.app.ui.viewmodel
 
 import android.graphics.Bitmap
 import android.net.Uri
+import com.roadlens.app.data.local.entity.DetectionEventEntity
 import com.roadlens.app.data.local.entity.ScanSessionEntity
 import com.roadlens.app.domain.model.DatasetLabSubMode
 import com.roadlens.app.domain.model.DetectionResult
 import com.roadlens.app.domain.model.RoadDetection
 import com.roadlens.app.domain.model.ScanOperationalMode
 import com.roadlens.app.domain.model.VideoDefectRecord
+import com.roadlens.app.domain.util.effectiveClassId
 
 /**
  * Summary data for a completed live inspection session.
@@ -105,3 +107,38 @@ data class ScanScreenUiState(
     val videoState: VideoScanUiState = VideoScanUiState(),
     val metricsState: OverviewMetricsUiState = OverviewMetricsUiState()
 )
+
+internal fun computeRecentSessionSummary(
+    list: List<ScanSessionEntity>,
+    evts: List<DetectionEventEntity>
+): Pair<List<ScanSessionEntity>, Triple<Int, Int, Int>> {
+    val last = list.firstOrNull()
+    val lastEvs = if (last != null) evts.filter { it.sessionId == last.sessionId && it.reviewStatus != "DISMISSED" } else emptyList()
+    return list to Triple(lastEvs.size, lastEvs.count { it.effectiveClassId == 3 }, lastEvs.count { it.effectiveClassId in listOf(0, 1, 2) })
+}
+
+internal fun buildSessionSummary(
+    cur: CameraScanUiState,
+    vehicle: String,
+    dest: String,
+    t: SessionTelemetrySnapshot
+): SessionSummaryData = SessionSummaryData(
+    sessionId = cur.activeSessionId ?: "local",
+    vehicleLabel = vehicle,
+    startLocation = cur.startLocation ?: "Start Depot",
+    stopLocation = dest,
+    totalDetections = cur.totalDetectionsInSession,
+    potholes = cur.potholesInSession,
+    cracks = cur.cracksInSession,
+    distanceM = t.distanceM,
+    validGpsFixCount = t.validGpsFixCount,
+    totalAnalyzedFrames = t.totalAnalyzedFrames,
+    routeLabel = cur.routeLabel,
+    operatorLabel = cur.operatorLabel
+)
+
+internal sealed interface AttemptAdmissionResult {
+    data class Admitted(val tracker: ScanAdmissionTracker) : AttemptAdmissionResult
+    data object RejectedDuplicateOrCleared : AttemptAdmissionResult
+    data object RejectedModeTransition : AttemptAdmissionResult
+}

@@ -49,7 +49,8 @@ import com.roadlens.app.ui.viewmodel.ReviewViewModel
 fun ReviewScreen(
     viewModel: ReviewViewModel,
     modifier: Modifier = Modifier,
-    onDetectionClick: (DetectionEventEntity) -> Unit = {}
+    onDetectionClick: (DetectionEventEntity) -> Unit = {},
+    isDemoMode: Boolean = false
 ) {
     val uiState by viewModel.uiState.collectAsState()
     ReviewScreenContent(
@@ -70,7 +71,8 @@ fun ReviewScreen(
         onClearSeverityDetail = { viewModel.clearSeverity() },
         onUpdateNotesDetail = { viewModel.updateNotes(it) },
         onClearNotesDetail = { viewModel.clearNotes() },
-        modifier = modifier
+        modifier = modifier,
+        isDemoMode = isDemoMode
     )
 }
 
@@ -93,7 +95,8 @@ internal fun ReviewScreenContent(
     onAssignSeverityDetail: (DefectSeverity) -> Unit = {},
     onClearSeverityDetail: () -> Unit = {},
     onUpdateNotesDetail: (String) -> Unit = {},
-    onClearNotesDetail: () -> Unit = {}
+    onClearNotesDetail: () -> Unit = {},
+    isDemoMode: Boolean = false
 ) {
     val brandNavy = Color(0xFF0B1F3A)
     val hasOptionalFilters = uiState.classFilter != null || uiState.severityFilter != null
@@ -147,7 +150,7 @@ internal fun ReviewScreenContent(
                 uiState.isQueueLoading -> ReviewLoadingState(Modifier.align(Alignment.Center))
                 queueErrorMessage != null && uiState.queue.isEmpty() -> ReviewErrorState(queueErrorMessage, onRetry, Modifier.align(Alignment.Center))
                 uiState.queue.isEmpty() -> ReviewEmptyState(uiState.statusFilter, hasOptionalFilters, onClearOptionalFilters, Modifier.align(Alignment.Center))
-                else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 12.dp), modifier = Modifier.fillMaxSize()) {
+                else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = if (isDemoMode) 80.dp else 12.dp), modifier = Modifier.fillMaxSize()) {
                     item(key = "queue_summary") {
                         Text(
                             text = "Showing ${uiState.queue.size} detection${if (uiState.queue.size == 1) "" else "s"}",

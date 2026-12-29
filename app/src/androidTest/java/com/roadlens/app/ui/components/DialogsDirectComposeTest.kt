@@ -216,7 +216,8 @@ class DialogsDirectComposeTest {
                 right = 50f,
                 bottom = 50f,
                 latitude = 12.97160,
-                longitude = 77.59460
+                longitude = 77.59460,
+                locationSource = "GPS"
             ),
             DetectionEventEntity(
                 eventId = 2L,
@@ -232,7 +233,8 @@ class DialogsDirectComposeTest {
                 right = 80f,
                 bottom = 40f,
                 latitude = null,
-                longitude = null
+                longitude = null,
+                locationSource = "UNLOCATED"
             )
         )
         val detail = SessionDetailReport(session = session, events = events)
@@ -253,13 +255,56 @@ class DialogsDirectComposeTest {
             assertTrue(ComposeSemanticsTestHelper.hasText("GPS: 12.97160, 77.59460"))
             assertTrue(ComposeSemanticsTestHelper.hasText("92%"))
             assertTrue(ComposeSemanticsTestHelper.hasText("Alligator Crack"))
-            assertTrue(ComposeSemanticsTestHelper.hasText("GPS: N/A, N/A"))
+            assertTrue(ComposeSemanticsTestHelper.hasText("Location (UNLOCATED): N/A, N/A"))
             assertTrue(ComposeSemanticsTestHelper.hasText("78%"))
             assertTrue(ComposeSemanticsTestHelper.hasText("Export Report"))
             assertTrue(ComposeSemanticsTestHelper.clickNodeWithText("Close"))
         }
         ComposeSemanticsTestHelper.waitForIdle()
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun testSessionDetectionRow_rendersDemoFixtureAndRejectsInvalidCoordinates() {
+        val base = DetectionEventEntity(
+            eventId = 1L,
+            sessionId = "row-loc-1",
+            capturedAt = 1700000010000L,
+            classId = 3,
+            className = "Pothole",
+            confidence = 0.90f,
+            left = 10f,
+            top = 10f,
+            right = 50f,
+            bottom = 50f
+        )
+        val rows = listOf(
+            base.copy(eventId = 1L, locationSource = "GPS", latitude = 12.97160, longitude = 77.59460),
+            base.copy(eventId = 2L, locationSource = "DEMO_FIXTURE", latitude = 13.08270, longitude = 80.27070),
+            base.copy(eventId = 3L, locationSource = "UNLOCATED", latitude = 13.08270, longitude = 80.27070),
+            base.copy(eventId = 4L, locationSource = "GPS", latitude = Double.NaN, longitude = 77.5),
+            base.copy(eventId = 5L, locationSource = "DEMO_FIXTURE", latitude = 95.0, longitude = 80.27070)
+        )
+
+        activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                RoadLensTheme {
+                    androidx.compose.foundation.layout.Column {
+                        rows.forEach { row ->
+                            SessionDetectionRow(ev = row, brandNavy = androidx.compose.ui.graphics.Color(0xFF0B1F3A), onInspect = {})
+                        }
+                    }
+                }
+            }
+        }
+        ComposeSemanticsTestHelper.waitForIdle()
+        activityRule.scenario.onActivity {
+            assertTrue(ComposeSemanticsTestHelper.hasText("GPS: 12.97160, 77.59460"))
+            assertTrue(ComposeSemanticsTestHelper.hasText("DEMO_FIXTURE: 13.08270, 80.27070"))
+            assertTrue(ComposeSemanticsTestHelper.hasText("Location (UNLOCATED): N/A, N/A"))
+            assertTrue(ComposeSemanticsTestHelper.hasText("Location (GPS): N/A, N/A"))
+            assertTrue(ComposeSemanticsTestHelper.hasText("Location (DEMO_FIXTURE): N/A, N/A"))
+        }
     }
 
     @Test

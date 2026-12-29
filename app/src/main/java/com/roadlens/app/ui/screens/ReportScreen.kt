@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.roadlens.app.data.local.entity.ScanSessionEntity
+import com.roadlens.app.data.mode.ActiveModeLease
 import com.roadlens.app.domain.util.ExportFileHelper
 import com.roadlens.app.domain.util.MediaStoreDownloadsWriter
 import com.roadlens.app.domain.util.PdfReportDocumentData
@@ -27,8 +28,10 @@ import com.roadlens.app.ui.components.ReportMetricItem
 import com.roadlens.app.ui.components.ReportSessionCard
 import com.roadlens.app.ui.components.SessionDetailDialog
 import com.roadlens.app.ui.viewmodel.ReportViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import java.io.File
 import java.io.OutputStream
 
 /**
@@ -43,7 +46,8 @@ fun ReportScreen(
     onSharePdf: ((pdfData: PdfReportDocumentData, fileNamePrefix: String, subject: String) -> Unit)? = null,
     onShareGeoJson: ((geoJsonContent: String, fileNamePrefix: String, subject: String) -> Unit)? = null,
     onDownloadSessionOriginalZip: (suspend (fileName: String, writeZip: (OutputStream) -> Unit) -> Unit)? = null,
-    onReviewDefect: ((Long) -> Unit)? = null
+    onReviewDefect: ((Long) -> Unit)? = null,
+    isDemoMode: Boolean = false
 ) {
     val context = LocalContext.current
     val sessions by viewModel.sessionReports.collectAsState()
@@ -59,25 +63,41 @@ fun ReportScreen(
 
     val brandNavy = Color(0xFF0B1F3A)
     val downloadsWriter = remember(context) { MediaStoreDownloadsWriter(context) }
+    val isExportOwned: suspend () -> Boolean = {
+        val activeLease = currentCoroutineContext()[ActiveModeLease]
+        (activeLease?.lease?.isActive() ?: true) && viewModel.isExporting.value
+    }
+    suspend fun <T> deliverExport(
+        override: ((T, String, String) -> Unit)?,
+        payload: T, prefix: String, subject: String,
+        mimeType: String, chooserTitle: String,
+        writeFile: () -> File
+    ) {
+        if (override != null) {
+            currentCoroutineContext().ensureActive()
+            if (!isExportOwned()) throw CancellationException("Export ownership invalidated.")
+            override(payload, prefix, subject)
+        } else {
+            ExportFileHelper.exportAndShareSafely(
+                isExportOwned = isExportOwned,
+                writeExportFile = writeFile,
+                launchChooser = { file -> ExportFileHelper.shareExportFile(context, file, mimeType, subject, chooserTitle) }
+            )
+        }
+    }
     val shareCsv: suspend (String, String, String) -> Unit = { csv, prefix, subject ->
-        if (onShareCsv != null) onShareCsv.invoke(csv, prefix, subject)
-        else {
-            val file = withContext(Dispatchers.IO) { ReportExportHelper.exportCsvFile(context, csv, prefix) }
-            ExportFileHelper.shareExportFile(context, file, "text/csv", subject, "Share Inspection Report via")
+        deliverExport(onShareCsv, csv, prefix, subject, "text/csv", "Share Inspection Report via") {
+            ReportExportHelper.exportCsvFile(context, csv, prefix)
         }
     }
     val sharePdf: suspend (PdfReportDocumentData, String, String) -> Unit = { pdfData, prefix, subject ->
-        if (onSharePdf != null) onSharePdf.invoke(pdfData, prefix, subject)
-        else {
-            val file = withContext(Dispatchers.IO) { ReportPdfExporter.exportPdfFile(context, pdfData, prefix) }
-            ExportFileHelper.shareExportFile(context, file, "application/pdf", subject, "Share Inspection PDF via")
+        deliverExport(onSharePdf, pdfData, prefix, subject, "application/pdf", "Share Inspection PDF via") {
+            ReportPdfExporter.exportPdfFile(context, pdfData, prefix)
         }
     }
     val shareGeoJson: suspend (String, String, String) -> Unit = { geoJson, prefix, subject ->
-        if (onShareGeoJson != null) onShareGeoJson.invoke(geoJson, prefix, subject)
-        else {
-            val file = withContext(Dispatchers.IO) { ReportGeoJsonExporter.exportGeoJsonFile(context, geoJson, prefix) }
-            ExportFileHelper.shareExportFile(context, file, ReportGeoJsonExporter.GEOJSON_MIME_TYPE, subject, "Share Inspection GeoJSON via")
+        deliverExport(onShareGeoJson, geoJson, prefix, subject, ReportGeoJsonExporter.GEOJSON_MIME_TYPE, "Share Inspection GeoJSON via") {
+            ReportGeoJsonExporter.exportGeoJsonFile(context, geoJson, prefix)
         }
     }
     val writeSessionZip: suspend (String, (OutputStream) -> Unit) -> Unit = { fileName, writeZip ->
@@ -159,7 +179,11 @@ fun ReportScreen(
                 Text("No scanning sessions recorded yet.\nStart a live road scan to log data.", color = Color(0xFF9CA3AF), fontSize = 13.sp)
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = if (isDemoMode) 80.dp else 0.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
                 items(sessions) { item ->
                     ReportSessionCard(
                         item = item,

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.roadlens.app.data.local.entity.DetectionEventEntity
 import com.roadlens.app.domain.model.ReviewStatus
+import com.roadlens.app.domain.util.GpsQualityHelper
 import com.roadlens.app.domain.util.effectiveClassId
 import com.roadlens.app.domain.util.effectiveClassName
 import com.roadlens.app.ui.util.rememberEvidenceImage
@@ -91,9 +92,15 @@ internal fun SessionDetectionRow(
                     }
                 }
             }
-            val lat = ev.latitude?.let { String.format(Locale.US, "%.5f", it) } ?: "N/A"
-            val lon = ev.longitude?.let { String.format(Locale.US, "%.5f", it) } ?: "N/A"
-            Text("GPS: $lat, $lon", fontSize = 11.sp, color = Color(0xFF9CA3AF))
+            val locationSource = ev.locationSource.trim().ifBlank { "UNLOCATED" }
+            val locationText = if (locationSource != "UNLOCATED" &&
+                GpsQualityHelper.areCoordinatesValid(ev.latitude, ev.longitude)
+            ) {
+                String.format(Locale.US, "%s: %.5f, %.5f", locationSource, ev.latitude, ev.longitude)
+            } else {
+                "Location ($locationSource): N/A, N/A"
+            }
+            Text(locationText, fontSize = 11.sp, color = Color(0xFF9CA3AF))
         }
         Column(horizontalAlignment = Alignment.End) {
             Text("${(ev.confidence * 100).toInt()}%", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = brandNavy)
