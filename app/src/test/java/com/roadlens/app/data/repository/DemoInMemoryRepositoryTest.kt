@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -27,9 +28,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class DemoInMemoryRepositoryTest {
 
@@ -296,13 +296,14 @@ class DemoInMemoryRepositoryTest {
             val eventId = repo.getAllEvents().first().first { it.sessionId == sidRead }.eventId
 
             val workerCount = 11
-            val ready = CountDownLatch(workerCount + 1)
-            val go = CountDownLatch(1)
+            val remainingReady = AtomicInteger(workerCount + 1)
+            val ready = CompletableDeferred<Unit>()
+            val go = CompletableDeferred<Unit>()
 
             val writers = (0 until workerCount).map { idx ->
                 async(Dispatchers.Default) {
-                    ready.countDown()
-                    assertTrue(go.await(5, TimeUnit.SECONDS))
+                    if (remainingReady.decrementAndGet() == 0) ready.complete(Unit)
+                    assertTrue("Timed out waiting for go barrier", withTimeoutOrNull(5_000L) { go.await(); true } == true)
                     runCatching {
                         when (idx) {
                             0 -> repo.recordDetections(sidRead, listOf(RoadDetection(3, "Pothole (D40)", 0.8f, 0f, 0f, 8f, 8f)), 200L + idx)
@@ -331,17 +332,24 @@ class DemoInMemoryRepositoryTest {
                 }
             }
             val retirer = async(Dispatchers.Default) {
-                ready.countDown()
-                assertTrue(go.await(5, TimeUnit.SECONDS))
+                if (remainingReady.decrementAndGet() == 0) ready.complete(Unit)
+                assertTrue("Timed out waiting for go barrier", withTimeoutOrNull(5_000L) { go.await(); true } == true)
                 repo.markRetired()
                 null
             }
 
-            assertTrue(ready.await(5, TimeUnit.SECONDS))
-            go.countDown()
+            val errors = try {
+                assertTrue("Timed out waiting for ready barrier", withTimeoutOrNull(5_000L) { ready.await(); true } == true)
+                go.complete(Unit)
 
-            retirer.await()
-            val errors = writers.awaitAll().filterNotNull()
+                retirer.await()
+                writers.awaitAll().filterNotNull()
+            } finally {
+                if (!ready.isCompleted) ready.cancel()
+                if (!go.isCompleted) go.cancel()
+                retirer.cancel()
+                writers.forEach { it.cancel() }
+            }
             assertTrue("Unexpected non-retirement error: $errors", errors.all { it is DemoRepositoryRetiredException })
             assertTrue(repo.isRetired())
 
@@ -384,12 +392,13 @@ class DemoInMemoryRepositoryTest {
             }
 
             val workerCount = 8
-            val ready = CountDownLatch(workerCount + 1)
-            val go = CountDownLatch(1)
+            val remainingReady = AtomicInteger(workerCount + 1)
+            val ready = CompletableDeferred<Unit>()
+            val go = CompletableDeferred<Unit>()
             val workers = (0 until workerCount).map { idx ->
                 async(Dispatchers.Default) {
-                    ready.countDown()
-                    assertTrue(go.await(5, TimeUnit.SECONDS))
+                    if (remainingReady.decrementAndGet() == 0) ready.complete(Unit)
+                    assertTrue("Timed out waiting for go barrier", withTimeoutOrNull(5_000L) { go.await(); true } == true)
                     runCatching {
                         when (idx) {
                             0 -> repo.startSession("V-NEW-$idx", "Loop", "CAMERA")
@@ -405,20 +414,27 @@ class DemoInMemoryRepositoryTest {
                 }
             }
             val retirer = async(Dispatchers.Default) {
-                ready.countDown()
-                assertTrue(go.await(5, TimeUnit.SECONDS))
+                if (remainingReady.decrementAndGet() == 0) ready.complete(Unit)
+                assertTrue("Timed out waiting for go barrier", withTimeoutOrNull(5_000L) { go.await(); true } == true)
                 repo.markRetired()
                 markRetiredReturned.set(true)
             }
 
-            assertTrue(ready.await(5, TimeUnit.SECONDS))
-            go.countDown()
+            val errors = try {
+                assertTrue("Timed out waiting for ready barrier", withTimeoutOrNull(5_000L) { ready.await(); true } == true)
+                go.complete(Unit)
 
-            retirer.await()
-            val errors = workers.awaitAll().filterNotNull()
-            sessionsCol.cancel()
-            eventsCol.cancel()
-            actionsCol.cancel()
+                retirer.await()
+                workers.awaitAll().filterNotNull()
+            } finally {
+                if (!ready.isCompleted) ready.cancel()
+                if (!go.isCompleted) go.cancel()
+                retirer.cancel()
+                workers.forEach { it.cancel() }
+                sessionsCol.cancel()
+                eventsCol.cancel()
+                actionsCol.cancel()
+            }
 
             assertTrue("Unexpected error: $errors", errors.all { it is DemoRepositoryRetiredException })
             assertFalse("StateFlow publication occurred after markRetired() returned in round $round", publishedAfterRetire.get())
